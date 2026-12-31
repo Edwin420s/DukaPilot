@@ -81,3 +81,44 @@ def send_customer_debt_reminder(
     }
 
 
+def send_supplier_payment_reminder(
+    db: Session,
+    *,
+    business: Business,
+    user_id: str,
+    supplier: Supplier,
+    payable_minor: int,
+    channel: str = "in_app",
+) -> dict:
+    amt_str = f"{business.currency} {payable_minor / 100:,.2f}"
+    body = f"Payment reminder: {amt_str} due to supplier {supplier.name} ({supplier.phone or 'no phone'})."
+    notif = Notification(
+        business_id=business.id,
+        channel=channel,
+        category="supplier_reminder",
+        title=f"Supplier payment reminder: {supplier.name}",
+        body=body,
+        severity="warning",
+    )
+    db.add(notif)
+    record_audit(
+        db,
+        business_id=business.id,
+        actor_user_id=user_id,
+        action="supplier.reminder.scheduled",
+        resource_type="supplier",
+        resource_id=supplier.id,
+        detail=f"payable_minor={payable_minor}",
+    )
+    db.commit()
+    return {"status": "scheduled", "title": notif.title, "body": body}
+
+
+def get_or_create_preferences(db: Session, business_id: str, user_id: str) -> NotificationPreference:
+    pref = db.query(NotificationPreference).filter_by(business_id=business_id, user_id=user_id).first()
+    if not pref:
+        pref = NotificationPreference(business_id=business_id, user_id=user_id)
+        db.add(pref)
+        db.commit()
+        db.refresh(pref)
+    return pref
