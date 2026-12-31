@@ -77,3 +77,104 @@ def register_user(
     }
 
 
+def login_user(
+    db: Session,
+    *,
+    email: str,
+    password: str,
+    mfa_code: str | None,
+    device_label: str,
+    request: Request,
+    response: Response,
+) -> dict:
+    clean_email = email.lower().strip()
+    ip_addr = request.client.host if request.client else "unknown"
+    user = db.query(User).filter_by(email=clean_email).first()
+
+    if not user:
+        db.add(SecurityEvent(event_type="login_failed", ip_address=ip_addr, detail=f"unknown email={clean_email}"))
+        db.commit()
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+
+    if user.locked_until and ensure_utc(user.locked_until) > utcnow():
+        mins = max(1, int((ensure_utc(user.locked_until) - utcnow()).total_seconds() // 60) + 1)
+        raise HTTPException(
+            status_code=429,
+            detail=f"Account temporarily locked after repeated failed attempts. Try again in {mins} minute(s).",
+        )
+
+    if not verify_password(password, user.password_hash):
+        user.failed_login_attempts += 1
+        if user.failed_login_attempts >= settings.max_failed_logins:
+            user.locked_until = utcnow() + timedelta(minutes=settings.lockout_minutes)
+            db.add(SecurityEvent(user_id=user.id, event_type="account_locked", ip_address=ip_addr, detail="Max failed logins exceeded"))
+        else:
+            db.add(SecurityEvent(user_id=user.id, event_type="login_failed", ip_address=ip_addr, detail="Bad password"))
+        db.commit()
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+
+    if not user.is_active:
+        raise HTTPException(status_code=403, detail="This account has been deactivated.")
+
+    if user.mfa_enabled:
+        if not mfa_code:
+            return {
+                "access_token": "",
+                "token_type": "bearer",
+                "mfa_required": True,
+                "user": None,
+            }
+        if not verify_totp_code(user.mfa_secret or "", mfa_code):
+            raise HTTPException(status_code=401, detail="Invalid 6-digit authenticator code.")
+
+    user.failed_login_attempts = 0
+    user.locked_until = None
+
+    sess, raw_session_token, csrf_token = create_user_session(db, user, request=request, device_label=device_label)
+    db.add(SecurityEvent(user_id=user.id, event_type="login_success", ip_address=ip_addr, detail=f"device={device_label}"))
+    db.commit()
+
+    set_session_cookies(response, raw_session_token, csrf_token)
+    jwt_token = create_access_token(user.id, session_id=sess.id)
+    return {
+        "access_token": jwt_token,
+        "token_type": "bearer",
+        "mfa_required": False,
+        "user": serialize_user(user),
+    }
+
+
+def logout_user(db: Session, request: Request, response: Response) -> dict:
+    raw_cookie = request.cookies.get(settings.cookie_name)
+    if raw_cookie:
+        sess = db.query(UserSession).filter_by(token_hash=hash_token(raw_cookie)).first()
+        if sess:
+            sess.is_revoked = True
+            db.commit()
+    clear_session_cookies(response)
+    return {"status": "signed_out"}
+
+
+def request_password_reset(db: Session, email: str) -> dict:
+    user = db.query(User).filter_by(email=email.lower().strip()).first()
+    token_out = None
+    if user:
+        raw_token = generate_secure_token(24)
+        db.add(
+            AuthToken(
+                user_id=user.id,
+                token_type="password_reset",
+                token_hash=hash_token(raw_token),
+                expires_at=utcnow() + timedelta(hours=1),
+            )
+        )
+        db.add(SecurityEvent(user_id=user.id, event_type="password_reset_requested", detail="Reset token issued"))
+        db.commit()
+        if settings.environment != "production":
+            token_out = raw_token
+    return {
+        "message": "If an account exists for that email, recovery instructions have been issued.",
+        "reset_token": token_out,
+    }
+
+
