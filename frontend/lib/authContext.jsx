@@ -86,3 +86,89 @@ export function AppProvider({ children }) {
     }
   }, []);
 
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const savedLang = window.localStorage.getItem(LANG_KEY);
+      if (savedLang === "en" || savedLang === "sw") setLangState(savedLang);
+      setIsOnline(navigator.onLine);
+      const handleOnline = () => setIsOnline(true);
+      const handleOffline = () => setIsOnline(false);
+      window.addEventListener("online", handleOnline);
+      window.addEventListener("offline", handleOffline);
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.register("/sw.js").catch(() => {});
+      }
+      loadSession();
+      return () => {
+        window.removeEventListener("online", handleOnline);
+        window.removeEventListener("offline", handleOffline);
+      };
+    }
+  }, [loadSession]);
+
+  useEffect(() => {
+    if (activeBusinessId) {
+      refreshPendingOps(activeBusinessId);
+    }
+  }, [activeBusinessId, refreshPendingOps]);
+
+  const syncOfflineNow = useCallback(async () => {
+    if (!activeBusinessId || !effectiveOnline) return;
+    const ops = await listOfflineOperations(activeBusinessId);
+    const toSync = ops.filter((o) => o.status === "pending_sync");
+    if (toSync.length === 0) return;
+
+    setSyncing(true);
+    try {
+      const res = await apiRequest(`/businesses/${activeBusinessId}/sync`, {
+        method: "POST",
+        body: {
+          operations: toSync.map((o) => ({
+            client_operation_id: o.client_operation_id,
+            operation_type: o.operation_type || "transaction",
+            payload: o.payload,
+          })),
+        },
+      });
+      for (const item of res.results || []) {
+        const orig = toSync.find((x) => x.client_operation_id === item.client_operation_id);
+        if (!orig) continue;
+        if (item.status === "confirmed") {
+          await removeOfflineOperation(orig.client_operation_id);
+        } else {
+          await updateOfflineOperation({
+            ...orig,
+            status: item.status,
+            error_message: item.message || "Could not sync automatically",
+          });
+        }
+      }
+      await refreshPendingOps(activeBusinessId);
+      triggerRefresh();
+      if (res.confirmed_count > 0 || res.duplicate_count > 0) {
+        showToast(
+          lang === "sw"
+            ? `Miamala ${res.confirmed_count} imesawazishwa kwa mafanikio.`
+            : `Synced ${res.confirmed_count} offline transaction(s) cleanly.`
+        );
+      }
+      if (res.conflict_count > 0 || res.rejected_count > 0) {
+        showToast("Some offline entries need your attention under Activity.", "warning");
+      }
+    } catch (err) {
+      showToast(err.message || "Sync could not finish — will retry when connected.", "error");
+    } finally {
+      setSyncing(false);
+    }
+  }, [activeBusinessId, effectiveOnline, lang, refreshPendingOps, showToast, triggerRefresh]);
+
+  // Automatically sync pending operations when connection returns
+  useEffect(() => {
+    if (effectiveOnline && activeBusinessId) {
+      const hasPending = pendingOps.some((o) => o.status === "pending_sync");
+      if (hasPending && !syncing) {
+        syncOfflineNow();
+      }
+    }
+  }, [effectiveOnline, activeBusinessId, pendingOps, syncing, syncOfflineNow]);
+
