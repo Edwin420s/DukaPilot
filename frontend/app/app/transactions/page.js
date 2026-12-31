@@ -592,3 +592,95 @@ export default function TransactionsPage() {
       </Modal>
 
       {/* Transaction Details & Double-Entry Breakdown Modal */}
+      <Modal
+        open={!!detailTx || loadingDetail}
+        onClose={() => setDetailTx(null)}
+        title={detailTx ? `Transaction Details — ${detailTx.reference}` : "Loading Transaction..."}
+        subtitle={detailTx ? `${detailTx.tx_date} · ${t(`txTypes.${detailTx.tx_type}`)}` : ""}
+        maxWidth="max-w-2xl"
+      >
+        {loadingDetail && !detailTx ? (
+          <div className="py-6 text-center text-sm text-stone-500">Loading ledger lines...</div>
+        ) : detailTx ? (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-3 rounded-2xl bg-paper p-4 text-xs sm:grid-cols-3">
+              <div>
+                <div className="text-stone-500">Amount</div>
+                <div className="mt-0.5 text-base font-extrabold text-ink tabular-nums">
+                  {formatMoney(detailTx.amount_minor, curr)}
+                </div>
+              </div>
+              <div>
+                <div className="text-stone-500">Payment Method</div>
+                <div className="mt-0.5 font-bold uppercase text-ink">{detailTx.account_name || detailTx.payment_method}</div>
+              </div>
+              <div>
+                <div className="text-stone-500">Status</div>
+                <div className="mt-0.5"><StatusBadge status={detailTx.status} /></div>
+              </div>
+              <div className="col-span-2 sm:col-span-3">
+                <div className="text-stone-500">Description</div>
+                <div className="mt-0.5 font-semibold text-ink">{detailTx.description}</div>
+              </div>
+              {detailTx.mpesa_reference && (
+                <div>
+                  <div className="text-stone-500">M-Pesa Code</div>
+                  <div className="mt-0.5 font-mono font-bold text-ink">{detailTx.mpesa_reference}</div>
+                </div>
+              )}
+              {detailTx.customer_name && (
+                <div>
+                  <div className="text-stone-500">Customer</div>
+                  <div className="mt-0.5 font-semibold text-ink">{detailTx.customer_name}</div>
+                </div>
+              )}
+              {detailTx.supplier_name && (
+                <div>
+                  <div className="text-stone-500">Supplier</div>
+                  <div className="mt-0.5 font-semibold text-ink">{detailTx.supplier_name}</div>
+                </div>
+              )}
+            </div>
+
+            {detailTx.journal_lines?.length > 0 && (
+              <div>
+                <div className="mb-2 text-xs font-bold uppercase tracking-wider text-stone-500">
+                  Balanced Double-Entry Ledger Lines
+                </div>
+                <div className="overflow-x-auto rounded-xl border border-stone-200">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-stone-200 bg-paper uppercase text-stone-500">
+                      <tr>
+                        <th className="px-3 py-2">Account</th>
+                        <th className="px-3 py-2">Memo</th>
+                        <th className="px-3 py-2 text-right">Debit</th>
+                        <th className="px-3 py-2 text-right">Credit</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stone-100">
+                      {detailTx.journal_lines.map((ln, idx) => (
+                        <tr key={idx}>
+                          <td className="px-3 py-2 font-semibold text-ink">{ln.account_name}</td>
+                          <td className="px-3 py-2 text-stone-500">{ln.memo || "-"}</td>
+                          <td className="px-3 py-2 text-right font-semibold tabular-nums">
+                            {ln.debit_minor ? formatMoney(ln.debit_minor, curr) : "-"}
+                          </td>
+                          <td className="px-3 py-2 text-right font-semibold tabular-nums">
+                            {ln.credit_minor ? formatMoney(ln.credit_minor, curr) : "-"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end">
+              <button type="button" onClick={() => setDetailTx(null)} className="btn-primary">Close</button>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+
+      {/* Post Manual Journal Entry Modal (Accountants & Owners) */}
