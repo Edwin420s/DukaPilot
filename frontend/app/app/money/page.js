@@ -121,3 +121,94 @@ export default function MoneyPage() {
     }
   }
 
+  async function handleAddMpesa(e) {
+    e.preventDefault();
+    try {
+      await apiRequest(`/businesses/${activeBusinessId}/mpesa/transactions`, {
+        method: "POST",
+        body: {
+          mpesa_receipt: mpesaForm.mpesa_receipt,
+          phone_number: mpesaForm.phone_number,
+          payer_name: mpesaForm.payer_name,
+          amount_minor: parseMajorToMinor(mpesaForm.amount),
+          verification_status: mpesaForm.verification_status,
+        },
+      });
+      setMpesaModal(false);
+      setMpesaForm({ mpesa_receipt: "", phone_number: "", payer_name: "", amount: "", verification_status: "customer_confirmed" });
+      triggerRefresh();
+      showToast("M-Pesa transaction logged.");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  async function handleVerifyMpesa(mpesaTx) {
+    setVerifyingId(mpesaTx.id);
+    try {
+      await apiRequest(`/businesses/${activeBusinessId}/mpesa/transactions/${mpesaTx.id}/verify`, {
+        method: "POST",
+      });
+      triggerRefresh();
+      showToast(`M-Pesa code ${mpesaTx.mpesa_receipt} verified via Daraja adapter.`);
+    } catch (err) {
+      showToast(err.message, "error");
+    } finally {
+      setVerifyingId("");
+    }
+  }
+
+  function openOpeningBalancesModal() {
+    const map = {};
+    accounts.forEach((a) => {
+      map[a.id] = "";
+    });
+    setOpeningMap(map);
+    setOpeningOpen(true);
+  }
+
+  async function handleSaveOpeningBalances(e) {
+    e.preventDefault();
+    const balances = Object.entries(openingMap)
+      .map(([account_id, val]) => ({ account_id, amount_minor: parseMajorToMinor(val) }))
+      .filter((b) => b.amount_minor > 0);
+    if (balances.length === 0) {
+      showToast("Enter at least one starting balance greater than 0.", "error");
+      return;
+    }
+    setSavingOpening(true);
+    try {
+      await apiRequest(`/businesses/${activeBusinessId}/opening-balances`, {
+        method: "POST",
+        body: { balances },
+      });
+      setOpeningOpen(false);
+      await loadSession();
+      triggerRefresh();
+      showToast("Opening balances posted cleanly against Opening Equity.");
+    } catch (err) {
+      showToast(err.message, "error");
+    } finally {
+      setSavingOpening(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight text-ink">Money &amp; Cash Count</h1>
+          <p className="text-sm text-stone-500">
+            Track Cash Box, M-Pesa Till, and Bank accounts, move money between them, and run daily cash counts.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => openQuickRecord("account_transfer")} className="btn-secondary">
+            <ArrowLeftRight className="h-4 w-4" /> Move Money
+          </button>
+          <button type="button" onClick={() => { setActiveRecon(null); setReconOpen(true); }} className="btn-primary">
+            <ClipboardCheck className="h-4 w-4" /> Count &amp; Reconcile Cash
+          </button>
+        </div>
+      </div>
+
