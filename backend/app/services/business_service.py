@@ -88,3 +88,68 @@ def create_business_with_defaults(
     return business
 
 
+def create_custom_payment_account(
+    db: Session,
+    *,
+    business: Business,
+    user: User,
+    name: str,
+    account_type: str,
+    provider_name: str = "",
+    account_ref: str = "",
+    opening_balance_minor: int = 0,
+) -> FinancialAccount:
+    existing = db.query(FinancialAccount).filter_by(business_id=business.id, name=name).first()
+    if existing:
+        raise HTTPException(status_code=409, detail="An account with this name already exists.")
+
+    existing_codes = {
+        row[0] for row in db.query(FinancialAccount.code).filter_by(business_id=business.id).all()
+    }
+    code_num = 1030
+    while str(code_num) in existing_codes:
+        code_num += 5
+
+    is_payment = account_type in ("cash", "mobile_money", "bank", "clearing")
+    acc = FinancialAccount(
+        business_id=business.id,
+        code=str(code_num),
+        name=name,
+        category="asset",
+        normal_balance="debit",
+        account_type=account_type,
+        is_payment_account=is_payment,
+        is_system=False,
+        provider_name=provider_name,
+        account_ref=account_ref,
+        currency=business.currency,
+    )
+    db.add(acc)
+    db.flush()
+
+    record_audit(
+        db,
+        business_id=business.id,
+        actor_user_id=user.id,
+        action="account.created",
+        resource_type="financial_account",
+        resource_id=acc.id,
+        detail=f"name={acc.name}; type={acc.account_type}",
+    )
+    db.commit()
+    db.refresh(acc)
+
+    if opening_balance_minor > 0:
+        from app.services.ledger_service import post_opening_balances
+
+        post_opening_balances(
+            db,
+            business=business,
+            user_id=user.id,
+            balances=[{"account_id": acc.id, "amount_minor": opening_balance_minor}],
+        )
+        db.refresh(acc)
+
+    return acc
+
+
