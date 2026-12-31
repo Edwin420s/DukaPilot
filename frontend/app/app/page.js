@@ -88,3 +88,116 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
+      {/* Header + Period Selector */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight text-ink">{t("dashboard.greeting")}</h1>
+          <p className="mt-0.5 text-xs text-stone-500">
+            {overview
+              ? `Period: ${overview.period.start} to ${overview.period.end} · Synced ${overview.last_synced_at.slice(11, 16)} UTC`
+              : "Loading live numbers from your ledger..."}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="inline-flex rounded-xl border border-stone-200 bg-white p-1">
+            {PERIOD_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setPeriodDays(opt.id)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  periodDays === opt.id ? "bg-forest text-white" : "text-stone-600 hover:text-ink"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Data Completeness Banner (honest transparency — never implies unreconciled data is complete) */}
+      {comp && comp.warnings?.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-950">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+            <div>
+              <span className="font-bold">Cash Check Reminder: </span>
+              {comp.warnings.join(" ")}
+            </div>
+          </div>
+          <Link href="/app/money" className="font-bold text-amber-900 underline underline-offset-2">
+            Count Cash Now &rarr;
+          </Link>
+        </div>
+      )}
+
+      {/* Quick Everyday Shopkeeper Actions */}
+      {activeBusiness.role !== "viewer" && (
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          <button
+            type="button"
+            onClick={() => openQuickRecord("cash_sale")}
+            className="card flex items-center gap-3 p-3.5 text-left transition hover:border-forest"
+          >
+            <span className="rounded-xl bg-forest-soft p-2.5 text-forest">
+              <ShoppingBag className="h-4 w-4" />
+            </span>
+            <div>
+              <div className="text-sm font-bold text-ink">{t("actions.recordSale")}</div>
+              <div className="text-[11px] text-stone-500">Cash or M-Pesa</div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openQuickRecord("expense")}
+            className="card flex items-center gap-3 p-3.5 text-left transition hover:border-forest"
+          >
+            <span className="rounded-xl bg-amber-50 p-2.5 text-amber-800">
+              <Receipt className="h-4 w-4" />
+            </span>
+            <div>
+              <div className="text-sm font-bold text-ink">{t("actions.recordExpense")}</div>
+              <div className="text-[11px] text-stone-500">Rent, power, wages</div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openQuickRecord("customer_payment")}
+            className="card flex items-center gap-3 p-3.5 text-left transition hover:border-forest"
+          >
+            <span className="rounded-xl bg-sky-50 p-2.5 text-sky-700">
+              <HandCoins className="h-4 w-4" />
+            </span>
+            <div>
+              <div className="text-sm font-bold text-ink">{t("actions.recordRepayment")}</div>
+              <div className="text-[11px] text-stone-500">Collect customer credit</div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openQuickRecord("owner_withdrawal")}
+            className="card flex items-center gap-3 p-3.5 text-left transition hover:border-forest"
+          >
+            <span className="rounded-xl bg-stone-100 p-2.5 text-stone-700">
+              <Split className="h-4 w-4" />
+            </span>
+            <div>
+              <div className="text-sm font-bold text-ink">{t("actions.recordWithdrawal")}</div>
+              <div className="text-[11px] text-stone-500">Separate home spending</div>
+            </div>
+          </button>
+        </div>
+      )}
+
+      {loading && !overview ? (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {[1, 2, 3, 4].map((n) => (
+            <div key={n} className="card h-32 animate-pulse bg-white/70" />
+          ))}
+        </div>
+      ) : overview && (
+        <>
