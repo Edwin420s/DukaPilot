@@ -1,0 +1,132 @@
+# Production / Staging Docker Compose — ZERO fallback passwords or development secrets.
+# Fails fast on startup if any required secret or separated PostgreSQL role password is missing.
+# Run with: docker compose -f docker-compose.prod.yml up -d
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-dukapilot}
+      POSTGRES_USER: dukapilot
+      POSTGRES_PASSWORD: ${POSTGRES_OWNER_PASSWORD:?POSTGRES_OWNER_PASSWORD must be set}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init-roles.sql:/docker-entrypoint-initdb.d/01-init-roles.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dukapilot -d ${POSTGRES_DB:-dukapilot}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+
+  migrate:
+    build: ./backend
+    restart: "no"
+    environment:
+      ENVIRONMENT: production
+      PROCESS_ROLE: migration
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set}
+      COOKIE_SECURE: "true"
+      SEED_DEMO_ON_STARTUP: "false"
+      MPESA_WEBHOOK_SECRET: ${MPESA_WEBHOOK_SECRET:?MPESA_WEBHOOK_SECRET must be set}
+      BILLING_WEBHOOK_SECRET: ${BILLING_WEBHOOK_SECRET:?BILLING_WEBHOOK_SECRET must be set}
+      DATABASE_URL: postgresql+psycopg://dukapilot:${POSTGRES_OWNER_PASSWORD:?POSTGRES_OWNER_PASSWORD must be set}@db:5432/${POSTGRES_DB:-dukapilot}
+    depends_on:
+      db:
+        condition: service_healthy
+    command: alembic upgrade head
+
+  # HTTP API process: receives ONLY dukapilot_app (NOSUPERUSER NOBYPASSRLS).
+  # Startup validation refuses to boot if SYSTEM_DATABASE_URL is ever injected here.
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      APP_NAME: DukaPilot
+      ENVIRONMENT: production
+      PROCESS_ROLE: api
+      COOKIE_SECURE: "true"
+      SEED_DEMO_ON_STARTUP: "false"
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set}
+      MPESA_WEBHOOK_SECRET: ${MPESA_WEBHOOK_SECRET:?MPESA_WEBHOOK_SECRET must be set}
+      MPESA_CALLBACK_TOKEN: ${MPESA_CALLBACK_TOKEN:?MPESA_CALLBACK_TOKEN must be set}
+      MPESA_ALLOWED_CALLBACK_IPS: ${MPESA_ALLOWED_CALLBACK_IPS:-}
+      BILLING_WEBHOOK_SECRET: ${BILLING_WEBHOOK_SECRET:?BILLING_WEBHOOK_SECRET must be set}
+      DATABASE_URL: postgresql+psycopg://dukapilot_app:${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD must be set}@db:5432/${POSTGRES_DB:-dukapilot}
+      REDIS_URL: redis://redis:6379/0
+      CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS must be set}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      MPESA_ENV: ${MPESA_ENV:-sandbox}
+      MPESA_CONSUMER_KEY: ${MPESA_CONSUMER_KEY:-}
+      MPESA_CONSUMER_SECRET: ${MPESA_CONSUMER_SECRET:-}
+      MPESA_SHORTCODE: ${MPESA_SHORTCODE:-}
+      MPESA_PASSKEY: ${MPESA_PASSKEY:-}
+      MPESA_INITIATOR_NAME: ${MPESA_INITIATOR_NAME:-}
+      MPESA_SECURITY_CREDENTIAL: ${MPESA_SECURITY_CREDENTIAL:-}
+      MPESA_RESULT_URL: ${MPESA_RESULT_URL:-}
+      MPESA_TIMEOUT_URL: ${MPESA_TIMEOUT_URL:-}
+      MPESA_STK_CALLBACK_URL: ${MPESA_STK_CALLBACK_URL:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-noreply@dukapilot.co.ke}
+      SMS_API_KEY: ${SMS_API_KEY:-}
+      AFRICASTALKING_USERNAME: ${AFRICASTALKING_USERNAME:-}
+      AFRICASTALKING_SENDER_ID: ${AFRICASTALKING_SENDER_ID:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
+
+  # Isolated background worker process: ONLY runtime service granted dukapilot_system (BYPASSRLS)
+  worker:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      ENVIRONMENT: production
+      PROCESS_ROLE: worker
+      COOKIE_SECURE: "true"
+      SEED_DEMO_ON_STARTUP: "false"
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set}
+      MPESA_WEBHOOK_SECRET: ${MPESA_WEBHOOK_SECRET:?MPESA_WEBHOOK_SECRET must be set}
+      BILLING_WEBHOOK_SECRET: ${BILLING_WEBHOOK_SECRET:?BILLING_WEBHOOK_SECRET must be set}
+      DATABASE_URL: postgresql+psycopg://dukapilot_app:${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD must be set}@db:5432/${POSTGRES_DB:-dukapilot}
+      SYSTEM_DATABASE_URL: postgresql+psycopg://dukapilot_system:${POSTGRES_SYS_PASSWORD:?POSTGRES_SYS_PASSWORD must be set}@db:5432/${POSTGRES_DB:-dukapilot}
+      REDIS_URL: redis://redis:6379/0
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-noreply@dukapilot.co.ke}
+      SMS_API_KEY: ${SMS_API_KEY:-}
+      AFRICASTALKING_USERNAME: ${AFRICASTALKING_USERNAME:-}
+      AFRICASTALKING_SENDER_ID: ${AFRICASTALKING_SENDER_ID:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
+    command: celery -A app.workers.celery_app worker --beat --loglevel=info
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        BACKEND_INTERNAL_URL: http://backend:8000
+    restart: unless-stopped
+    environment:
+      BACKEND_INTERNAL_URL: http://backend:8000
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:
+  redis_data:

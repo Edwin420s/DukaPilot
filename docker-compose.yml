@@ -1,3 +1,6 @@
+# Local development stack ONLY.
+# For staging or production deployments, use `docker-compose.prod.yml` which requires explicit
+# unique secrets and database passwords with zero fallback defaults.
 services:
   db:
     image: postgres:16-alpine
@@ -23,19 +26,31 @@ services:
     volumes:
       - redis_data:/data
 
+  # Isolated one-shot migration container (ONLY container receiving schema owner credentials)
+  migrate:
+    build: ./backend
+    restart: "no"
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      PROCESS_ROLE: migration
+      DATABASE_URL: postgresql+psycopg://dukapilot:${POSTGRES_OWNER_PASSWORD:-dukapilot}@db:5432/dukapilot
+    depends_on:
+      db:
+        condition: service_healthy
+    command: alembic upgrade head
+
+  # Tenant-facing HTTP API container: strictly receives ONLY dukapilot_app (NOSUPERUSER NOBYPASSRLS).
+  # Neither MIGRATION_DATABASE_URL nor SYSTEM_DATABASE_URL is exposed to the API process.
   backend:
     build: ./backend
     environment:
       APP_NAME: DukaPilot
       ENVIRONMENT: ${ENVIRONMENT:-development}
+      PROCESS_ROLE: api
       SECRET_KEY: ${SECRET_KEY:-dukapilot-docker-dev-secret-change-in-production-32bytes}
       MPESA_WEBHOOK_SECRET: ${MPESA_WEBHOOK_SECRET:-dukapilot-mpesa-webhook-dev-secret}
       BILLING_WEBHOOK_SECRET: ${BILLING_WEBHOOK_SECRET:-dukapilot-billing-webhook-dev-secret}
-      # Migrations run as schema owner; tenant API runs as NOBYPASSRLS dukapilot_app;
-      # privileged admin/worker/seed jobs use separate SYSTEM_DATABASE_URL (dukapilot_system).
-      MIGRATION_DATABASE_URL: postgresql+psycopg://dukapilot:${POSTGRES_OWNER_PASSWORD:-dukapilot}@db:5432/dukapilot
       DATABASE_URL: postgresql+psycopg://dukapilot_app:${POSTGRES_APP_PASSWORD:-dukapilot_app_change_in_prod}@db:5432/dukapilot
-      SYSTEM_DATABASE_URL: postgresql+psycopg://dukapilot_system:${POSTGRES_SYS_PASSWORD:-dukapilot_sys_change_in_prod}@db:5432/dukapilot
       REDIS_URL: redis://redis:6379/0
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
@@ -43,26 +58,28 @@ services:
     ports:
       - "8000:8000"
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_started
-    command: sh -c "DATABASE_URL=\"$MIGRATION_DATABASE_URL\" alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
 
+  # Isolated background worker container (ONLY runtime process receiving SYSTEM_DATABASE_URL)
   worker:
     build: ./backend
     environment:
       ENVIRONMENT: ${ENVIRONMENT:-development}
+      PROCESS_ROLE: worker
       SECRET_KEY: ${SECRET_KEY:-dukapilot-docker-dev-secret-change-in-production-32bytes}
       DATABASE_URL: postgresql+psycopg://dukapilot_app:${POSTGRES_APP_PASSWORD:-dukapilot_app_change_in_prod}@db:5432/dukapilot
       SYSTEM_DATABASE_URL: postgresql+psycopg://dukapilot_system:${POSTGRES_SYS_PASSWORD:-dukapilot_sys_change_in_prod}@db:5432/dukapilot
       REDIS_URL: redis://redis:6379/0
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_started
-    command: celery -A app.workers.celery_app worker --loglevel=info
+    command: celery -A app.workers.celery_app worker --beat --loglevel=info
 
   frontend:
     build:
