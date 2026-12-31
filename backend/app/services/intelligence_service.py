@@ -218,3 +218,89 @@ def refresh_and_list_recommendations(db: Session, business: Business) -> list[di
             "reassessment_condition": "Reassessed continuously as operating profit and withdrawals change.",
         })
 
+    # Rule 6: Unreconciled cash accounts
+    unreconciled = overview["data_completeness"]["unreconciled_accounts"]
+    if unreconciled:
+        candidates.append({
+            "code": "reconcile_cash_accounts",
+            "category": "reconciliation",
+            "title": f"Count and verify {', '.join(unreconciled[:2])}",
+            "explanation": (
+                f"Your {', '.join(unreconciled)} account(s) have not been reconciled in the last 3 days. "
+                "A quick 1-minute cash & M-Pesa check catches missing entries or cash leakage early."
+            ),
+            "supporting_evidence": {"unreconciled_accounts": unreconciled},
+            "financial_impact_minor": None,
+            "confidence": "high",
+            "priority": "medium",
+            "required_user_action": "Open Money & Cash Count and run a quick daily reconciliation.",
+            "reassessment_condition": "Clears automatically once each account is reconciled.",
+        })
+
+    # Upsert recommendations cleanly while preserving dismissed/resolved states for current active codes
+    active_codes = {c["code"] for c in candidates}
+    existing_all = db.query(Recommendation).filter_by(business_id=business.id).all()
+    existing_by_code = {r.code: r for r in existing_all}
+
+    for rec in existing_all:
+        if rec.code not in active_codes and rec.status == "active":
+            rec.status = "resolved"
+
+    for c in candidates:
+        ex = existing_by_code.get(c["code"])
+        if ex:
+            ex.title = c["title"]
+            ex.explanation = c["explanation"]
+            ex.supporting_evidence = json.dumps(c["supporting_evidence"], default=str)
+            ex.financial_impact_minor = c["financial_impact_minor"]
+            ex.priority = c["priority"]
+            ex.required_user_action = c["required_user_action"]
+            ex.reassessment_condition = c["reassessment_condition"]
+            if ex.status == "resolved":
+                ex.status = "active"
+        else:
+            rec = Recommendation(
+                business_id=business.id,
+                code=c["code"],
+                category=c["category"],
+                title=c["title"],
+                explanation=c["explanation"],
+                supporting_evidence=json.dumps(c["supporting_evidence"], default=str),
+                financial_impact_minor=c["financial_impact_minor"],
+                confidence=c["confidence"],
+                priority=c["priority"],
+                required_user_action=c["required_user_action"],
+                reassessment_condition=c["reassessment_condition"],
+                status="active",
+                expires_at=datetime.now(timezone.utc) + timedelta(days=7),
+            )
+            db.add(rec)
+            # Also add a helpful, non-spammy in-app notification for high-priority actionable alerts
+            if c["priority"] == "high":
+                existing_notif = (
+                    db.query(Notification)
+                    .filter_by(business_id=business.id, category=c["code"], is_read=False)
+                    .first()
+                )
+                if not existing_notif:
+                    db.add(
+                        Notification(
+                            business_id=business.id,
+                            category=c["code"],
+                            title=c["title"],
+                            body=c["explanation"],
+                            severity="warning",
+                        )
+                    )
+
+    db.commit()
+    final_rows = (
+        db.query(Recommendation)
+        .filter(Recommendation.business_id == business.id, Recommendation.status.in_(["active", "acknowledged"]))
+        .all()
+    )
+    priority_rank = {"high": 0, "medium": 1, "low": 2}
+    final_rows.sort(key=lambda r: (priority_rank.get(r.priority, 2), r.created_at.isoformat() if r.created_at else ""))
+    return [serialize_recommendation(r) for r in final_rows]
+
+
