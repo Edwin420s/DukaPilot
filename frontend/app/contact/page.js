@@ -56,3 +56,87 @@ export default function ContactPage() {
           </div>
         </div>
 
+        <div className="lg:col-span-7">
+          <div className="card p-6 sm:p-8">
+            {doneMsg ? (
+              <div className="flex flex-col items-center py-8 text-center">
+                <CheckCircle2 className="h-10 w-10 text-forest" />
+                <h2 className="mt-3 text-xl font-bold text-ink">Message Received</h2>
+                <p className="mt-2 text-sm text-stone-600">{doneMsg}</p>
+                <button type="button" onClick={() => setDoneMsg("")} className="btn-secondary mt-6">
+                  Send Another Message
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="label-text">Your Name</label>
+                    <input
+                      type="text"
+                      required
+                      value={form.name}
+                      onChange={(e) => setForm({ ...form, name: e.target.value })}
+                      placeholder="e.g. Amina Hassan"
+                      className="input-field"
+                    />
+                  </div>
+                  <div>
+                    <label className="label-text">Email Address</label>
+                    <input
+                      type="email"
+                      required
+                      value={form.email}
+                      onChange={(e) => setForm({ ...form, email: e.target.value })}
+                      placeholder="you@shop.co.ke"
+                      className="input-field"
+                    />
+                  </div>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="label-text">Phone Number (optional)</label>
+                    <input
+                      type="text"
+                      value={form.phone}
+                      onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                      placeholder="+254 7..."
+                      className="input-field"
+                    />
+                  </div>
+                  <div>
+                    <label className="label-text">Shop Name (optional)</label>
+                    <input
+                      type="text"
+                      value={form.shop_name}
+                      onChange={(e) => setForm({ ...form, shop_name: e.target.value })}
+                      placeholder="Your shop name"
+                      className="input-field"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="label-text">How can we help?</label>
+                  <textarea
+                    required
+                    minLength={10}
+                    rows={4}
+                    value={form.message}
+                    onChange={(e) => setForm({ ...form, message: e.target.value })}
+                    placeholder="Tell us about your shop or question..."
+                    className="input-field"
+                  />
+                </div>
+                {error && <div className="rounded-xl bg-red-50 px-4 py-2.5 text-sm text-red-700">{error}</div>}
+                <button type="submit" disabled={sending} className="btn-primary w-full py-3">
+                  {sending ? "Sending..." : "Send Message"}
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      </main>
+      <PublicFooter />
+    </div>
+  );
+}
