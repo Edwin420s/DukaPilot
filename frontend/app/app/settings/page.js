@@ -285,3 +285,82 @@ export default function SettingsPage() {
             )}
           </div>
 
+          {/* Data Ownership & Portability Export (Kenya DPA 2019) */}
+          <div className="card p-6">
+            <div className="flex items-center gap-2">
+              <Download className="h-4 w-4 text-forest" />
+              <h2 className="text-base font-bold text-ink">Your Data Ownership Export</h2>
+            </div>
+            <p className="mt-1 text-xs text-stone-500">
+              Download a full machine-readable backup of your shop&apos;s accounts, customers, suppliers, and inventory anytime.
+            </p>
+            {canManage && (
+              <button type="button" onClick={handleExportAllData} className="btn-secondary mt-4">
+                <Download className="h-4 w-4" /> Export All Shop Data (JSON)
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Accounting Periods & Active Sessions */}
+      <div className="grid gap-6 lg:grid-cols-2">
+        <div className="card p-6">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CalendarClock className="h-4 w-4 text-forest" />
+              <h2 className="text-base font-bold text-ink">Accounting Periods</h2>
+            </div>
+            {canManage && (
+              <button
+                type="button"
+                onClick={() => setNewPeriodOpen((v) => !v)}
+                className="inline-flex items-center gap-1 text-xs font-bold text-forest hover:underline"
+              >
+                <Plus className="h-3.5 w-3.5" /> {newPeriodOpen ? "Cancel" : "Add Period"}
+              </button>
+            )}
+          </div>
+          <p className="mt-1 text-xs text-stone-500">Closing a past month prevents accidental backdated changes.</p>
+
+          {newPeriodOpen && (
+            <form onSubmit={handleCreatePeriod} className="mt-4 space-y-3 rounded-2xl border border-stone-200 bg-paper p-4">
+              <div>
+                <label className="label-text">Period Name</label>
+                <input
+                  required
+                  type="text"
+                  value={periodForm.name}
+                  onChange={(e) => setPeriodForm({ ...periodForm, name: e.target.value })}
+                  placeholder="e.g. 2027-01"
+                  className="input-field"
+                />
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="label-text">Start Date</label>
+                  <input
+                    required
+                    type="date"
+                    value={periodForm.start_date}
+                    onChange={(e) => setPeriodForm({ ...periodForm, start_date: e.target.value })}
+                    className="input-field"
+                  />
+                </div>
+                <div>
+                  <label className="label-text">End Date</label>
+                  <input
+                    required
+                    type="date"
+                    value={periodForm.end_date}
+                    onChange={(e) => setPeriodForm({ ...periodForm, end_date: e.target.value })}
+                    className="input-field"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end">
+                <button type="submit" className="btn-primary text-xs">Create Accounting Period</button>
+              </div>
+            </form>
+          )}
+
