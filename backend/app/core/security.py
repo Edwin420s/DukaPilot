@@ -138,3 +138,59 @@ def set_session_cookies(response: Response, raw_session_token: str, csrf_token: 
     )
 
 
+def clear_session_cookies(response: Response) -> None:
+    response.delete_cookie(settings.cookie_name, path="/")
+    response.delete_cookie(settings.csrf_cookie_name, path="/")
+
+
+def verify_webhook_signature(body: bytes, signature: str, secret: str) -> bool:
+    expected = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature or "")
+
+
+def current_user(request: Request, db: Session = Depends(get_db)) -> User:
+    credentials_error = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Please sign in to continue.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+    # 1. Check Authorization: Bearer <token>
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.startswith("Bearer "):
+        token = auth_header[7:].strip()
+        try:
+            payload = jwt.decode(token, settings.secret_key, algorithms=[ALGORITHM])
+            user_id = payload.get("sub")
+            sid = payload.get("sid")
+        except jwt.PyJWTError:
+            raise credentials_error
+        if sid:
+            sess = db.get(UserSession, sid)
+            if not sess or sess.is_revoked or ensure_utc(sess.expires_at) < utcnow():
+                raise credentials_error
+        user = db.get(User, user_id) if user_id else None
+        if not user or not user.is_active:
+            raise credentials_error
+        return user
+
+    # 2. Check secure HTTP-only server-managed session cookie
+    raw_cookie = request.cookies.get(settings.cookie_name)
+    if raw_cookie:
+        sess = (
+            db.query(UserSession)
+            .filter(
+                UserSession.token_hash == hash_token(raw_cookie),
+                UserSession.is_revoked.is_(False),
+            )
+            .first()
+        )
+        if not sess or ensure_utc(sess.expires_at) < utcnow():
+            raise credentials_error
+        user = db.get(User, sess.user_id)
+        if not user or not user.is_active:
+            raise credentials_error
+        request.state.session = sess
+        return user
+
+    raise credentials_error
