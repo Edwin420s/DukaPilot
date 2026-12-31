@@ -455,3 +455,71 @@ def ensure_demo_data(db: Session) -> dict:
     return {"owner_email": DEMO_OWNER_EMAIL, "business_id": biz.id, "seeded": True}
 
 
+def reset_demo_data(db: Session) -> dict:
+    """Safely resets ONLY the clearly labelled demo business (is_demo=True) to a clean initial state."""
+    from app.models.entities import (
+        AccountingPeriod,
+        Attachment,
+        BillingInvoice,
+        BusinessTransaction,
+        CreditSale,
+        CustomerPayment,
+        IdempotencyRecord,
+        JournalEntry,
+        JournalLine,
+        Membership,
+        ModelRun,
+        Notification,
+        NotificationPreference,
+        OutboxEvent,
+        Recommendation,
+        Reconciliation,
+        ReportExport,
+        StockMovement,
+        Subscription,
+        SupplierInvoice,
+        SupplierPayment,
+        SyncOperation,
+    )
+
+    demo_businesses = db.query(Business).filter_by(is_demo=True).all()
+    for biz in demo_businesses:
+        bid = biz.id
+        # Delete child rows in FK-safe dependency order
+        db.query(Attachment).filter_by(business_id=bid).delete()
+        db.query(MpesaTransaction).filter_by(business_id=bid).delete()
+        db.query(CustomerPayment).filter_by(business_id=bid).delete()
+        db.query(CreditSale).filter_by(business_id=bid).delete()
+        db.query(SupplierPayment).filter_by(business_id=bid).delete()
+        db.query(SupplierInvoice).filter_by(business_id=bid).delete()
+        db.query(StockMovement).filter_by(business_id=bid).delete()
+        db.query(Reconciliation).filter_by(business_id=bid).delete()
+        db.query(BusinessTransaction).filter_by(business_id=bid).delete()
+
+        entry_ids = [row[0] for row in db.query(JournalEntry.id).filter_by(business_id=bid).all()]
+        if entry_ids:
+            db.query(JournalLine).filter(JournalLine.entry_id.in_(entry_ids)).delete(synchronize_session=False)
+            db.query(JournalEntry).filter_by(business_id=bid).update({"reverses_entry_id": None, "reversed_by_entry_id": None})
+            db.query(JournalEntry).filter_by(business_id=bid).delete()
+
+        db.query(ExpenseCategory).filter_by(business_id=bid).delete()
+        db.query(Product).filter_by(business_id=bid).delete()
+        db.query(Customer).filter_by(business_id=bid).delete()
+        db.query(Supplier).filter_by(business_id=bid).delete()
+        db.query(FinancialAccount).filter_by(business_id=bid).delete()
+        db.query(AccountingPeriod).filter_by(business_id=bid).delete()
+        db.query(Recommendation).filter_by(business_id=bid).delete()
+        db.query(ModelRun).filter_by(business_id=bid).delete()
+        db.query(Notification).filter_by(business_id=bid).delete()
+        db.query(NotificationPreference).filter_by(business_id=bid).delete()
+        db.query(SyncOperation).filter_by(business_id=bid).delete()
+        db.query(IdempotencyRecord).filter_by(business_id=bid).delete()
+        db.query(ReportExport).filter_by(business_id=bid).delete()
+        db.query(BillingInvoice).filter_by(business_id=bid).delete()
+        db.query(Subscription).filter_by(business_id=bid).delete()
+        db.query(OutboxEvent).filter_by(business_id=bid).delete()
+        db.query(AuditEvent).filter_by(business_id=bid).delete()
+        db.query(Membership).filter_by(business_id=bid).delete()
+        db.delete(biz)
+    db.commit()
+    return ensure_demo_data(db)
