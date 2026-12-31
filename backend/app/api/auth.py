@@ -76,3 +76,81 @@ def get_public_demo_snapshot(db: Session = Depends(get_db)):
 
 
 @router.post("/auth/demo-reset")
+def reset_demo_shop(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Resets only the sample demo shop (is_demo=True) cleanly for fresh testing or live investor demos."""
+    if user.email not in (DEMO_OWNER_EMAIL, DEMO_ADMIN_EMAIL) and not user.is_platform_admin:
+        raise HTTPException(status_code=403, detail="Only the demo account or platform admin can reset demo data.")
+    res = reset_demo_data(db)
+    return {"status": "reset", **res}
+
+
+@router.post("/contact", status_code=201)
+def submit_contact_inquiry(payload: ContactInquiryIn, db: Session = Depends(get_db)):
+    inq = ContactInquiry(
+        name=payload.name.strip(),
+        email=payload.email.lower().strip(),
+        phone=payload.phone.strip(),
+        shop_name=payload.shop_name.strip(),
+        message=payload.message.strip(),
+    )
+    db.add(inq)
+    db.commit()
+    db.refresh(inq)
+    return {
+        "id": inq.id,
+        "message": "Thank you for reaching out. Our Nairobi support team will reply within 1 business day.",
+    }
+
+
+@router.post("/auth/register", status_code=201)
+def register(payload: RegisterIn, db: Session = Depends(get_db)):
+    return register_user(
+        db,
+        email=payload.email,
+        full_name=payload.full_name,
+        password=payload.password,
+        phone=payload.phone,
+        preferred_language=payload.preferred_language,
+    )
+
+
+@router.post("/auth/login", response_model=TokenOut)
+def login(payload: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    return login_user(
+        db,
+        email=payload.email,
+        password=payload.password,
+        mfa_code=payload.mfa_code,
+        device_label=payload.device_label,
+        request=request,
+        response=response,
+    )
+
+
+@router.post("/auth/demo-login", response_model=TokenOut)
+def demo_login(
+    request: Request,
+    response: Response,
+    role: str = "owner",
+    db: Session = Depends(get_db),
+):
+    """One-click sign-in into the clearly labelled interactive demo shop (Mama Amina's Minimart)."""
+    ensure_demo_data(db)
+    email = DEMO_ADMIN_EMAIL if role == "admin" else DEMO_OWNER_EMAIL
+    pwd = DEMO_ADMIN_PASSWORD if role == "admin" else DEMO_OWNER_PASSWORD
+    return login_user(
+        db,
+        email=email,
+        password=pwd,
+        mfa_code=None,
+        device_label="Interactive Demo Session",
+        request=request,
+        response=response,
+    )
+
+
+@router.post("/auth/logout")
+def logout(request: Request, response: Response, db: Session = Depends(get_db)):
+    return logout_user(db, request, response)
+
+
