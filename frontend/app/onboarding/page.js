@@ -81,3 +81,114 @@ export default function OnboardingPage() {
     }
   }
 
+  async function handleFinish(e, skipProduct = false) {
+    e?.preventDefault();
+    setError("");
+    setLoading(true);
+    try {
+      if (!skipProduct && prod.name.trim()) {
+        await apiRequest(`/businesses/${createdBiz.id}/products`, {
+          method: "POST",
+          body: {
+            name: prod.name.trim(),
+            unit: prod.unit || "pcs",
+            purchase_cost_minor: parseMajorToMinor(prod.purchase_cost),
+            selling_price_minor: parseMajorToMinor(prod.selling_price),
+            quantity_on_hand: parseInt(prod.quantity || "0", 10) || 0,
+            low_stock_threshold: 5,
+          },
+        });
+      }
+      await apiRequest(`/businesses/${createdBiz.id}`, {
+        method: "PATCH",
+        body: { onboarding_completed: true },
+      });
+      await loadSession();
+      showToast("Your shop is ready! Start recording sales or checking your cash.");
+      router.push("/app");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="flex min-h-screen flex-col items-center justify-center bg-paper px-4 py-12">
+      <div className="w-full max-w-xl">
+        {/* Progress indicator */}
+        <div className="mb-6 flex items-center justify-center gap-3">
+          {[
+            { n: 1, label: "Shop Profile", icon: Store },
+            { n: 2, label: "Starting Money", icon: Wallet },
+            { n: 3, label: "First Product", icon: Package },
+          ].map((s) => {
+            const Icon = s.icon;
+            const active = step === s.n;
+            const done = step > s.n;
+            return (
+              <div
+                key={s.n}
+                className={`flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-bold ${
+                  active
+                    ? "border-forest bg-forest text-white"
+                    : done
+                    ? "border-emerald-200 bg-forest-soft text-forest"
+                    : "border-stone-200 bg-white text-stone-400"
+                }`}
+              >
+                {done ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Icon className="h-3.5 w-3.5" />}
+                <span>{s.label}</span>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="card p-7 sm:p-8">
+          {step === 1 && (
+            <form onSubmit={handleStep1} className="space-y-4">
+              <h1 className="text-2xl font-extrabold text-ink">Tell us about your shop</h1>
+              <p className="text-sm text-stone-600">
+                DukaPilot will automatically set up your Cash Box, M-Pesa Till, Bank account, and expense categories.
+              </p>
+
+              <div>
+                <label className="label-text">Shop Name</label>
+                <input
+                  type="text"
+                  required
+                  value={shop.name}
+                  onChange={(e) => setShop({ ...shop, name: e.target.value })}
+                  placeholder="e.g. Baraka Corner Minimart"
+                  className="input-field"
+                />
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="label-text">Shop Type</label>
+                  <select
+                    value={shop.business_type}
+                    onChange={(e) => setShop({ ...shop, business_type: e.target.value })}
+                    className="input-field"
+                  >
+                    <option>Neighbourhood Minimart</option>
+                    <option>Duka / Retail Shop</option>
+                    <option>Wholesale Store</option>
+                    <option>Hardware Shop</option>
+                    <option>Pharmacy / Chemist</option>
+                    <option>Clothing / Boutique</option>
+                    <option>Other Small Business</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="label-text">Town / Estate</label>
+                  <input
+                    type="text"
+                    value={shop.location}
+                    onChange={(e) => setShop({ ...shop, location: e.target.value })}
+                    className="input-field"
+                  />
+                </div>
+              </div>
+
