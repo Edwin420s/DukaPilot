@@ -66,3 +66,75 @@ def create_signed_download_token(resource_id: str, business_id: str, ttl_seconds
     )
 
 
+def verify_signed_download_token(token: str) -> dict:
+    try:
+        payload = jwt.decode(token, settings.secret_key, algorithms=[ALGORITHM])
+        if payload.get("purpose") != "download":
+            raise HTTPException(status_code=403, detail="Invalid download token")
+        return payload
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=403, detail="Download link has expired or is invalid.")
+
+
+def generate_totp_secret() -> str:
+    return pyotp.random_base32()
+
+
+def get_totp_uri(email: str, secret: str) -> str:
+    return pyotp.totp.TOTP(secret).provisioning_uri(name=email, issuer_name="DukaPilot")
+
+
+def verify_totp_code(secret: str, code: str) -> bool:
+    if not secret or not code:
+        return False
+    cleaned = code.strip().replace(" ", "")
+    return pyotp.TOTP(secret).verify(cleaned, valid_window=1)
+
+
+def create_user_session(
+    db: Session,
+    user: User,
+    request: Request | None = None,
+    device_label: str = "Web Browser",
+) -> tuple[UserSession, str, str]:
+    raw_session_token = generate_secure_token(32)
+    csrf_token = generate_secure_token(24)
+    ip_addr = request.client.host if (request and request.client) else "unknown"
+    ua = (request.headers.get("user-agent", "")[:240]) if request else ""
+    sess = UserSession(
+        user_id=user.id,
+        token_hash=hash_token(raw_session_token),
+        csrf_token=csrf_token,
+        device_label=device_label[:120],
+        ip_address=ip_addr[:64],
+        user_agent=ua,
+        expires_at=utcnow() + timedelta(hours=settings.session_hours),
+        last_seen_at=utcnow(),
+    )
+    db.add(sess)
+    db.flush()
+    return sess, raw_session_token, csrf_token
+
+
+def set_session_cookies(response: Response, raw_session_token: str, csrf_token: str) -> None:
+    max_age = settings.session_hours * 3600
+    response.set_cookie(
+        key=settings.cookie_name,
+        value=raw_session_token,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite=settings.cookie_samesite,
+        max_age=max_age,
+        path="/",
+    )
+    response.set_cookie(
+        key=settings.csrf_cookie_name,
+        value=csrf_token,
+        httponly=False,
+        secure=settings.cookie_secure,
+        samesite=settings.cookie_samesite,
+        max_age=max_age,
+        path="/",
+    )
+
+
