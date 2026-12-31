@@ -176,3 +176,97 @@ export default function AssistantPage() {
           )}
         </div>
 
+        {/* Right: Grounded Business Q&A */}
+        <div className="card flex flex-col p-6 lg:col-span-7">
+          <div className="flex items-center justify-between border-b border-stone-200 pb-4">
+            <div className="flex items-center gap-2">
+              <MessageSquareText className="h-5 w-5 text-forest" />
+              <div>
+                <h2 className="text-base font-bold text-ink">
+                  {lang === "sw" ? "Uliza Kuhusu Biashara Yako" : "Ask About Your Shop"}
+                </h2>
+                <p className="text-xs text-stone-500">
+                  Answers read strictly from your shop&apos;s verified records. Read-only &amp; private.
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-forest-soft px-2.5 py-1 text-[11px] font-bold text-forest">
+              <ShieldCheck className="h-3.5 w-3.5" /> Grounded
+            </span>
+          </div>
+
+          {/* 1-Tap Suggested Questions */}
+          <div className="mt-4 flex flex-wrap gap-2">
+            {(SUGGESTED_QUESTIONS[lang] || SUGGESTED_QUESTIONS.en).map((q) => (
+              <button
+                key={q}
+                type="button"
+                disabled={asking}
+                onClick={() => askQuestion(q)}
+                className="rounded-full border border-stone-200 bg-paper px-3 py-1.5 text-xs font-semibold text-stone-700 transition hover:border-forest hover:bg-forest-soft hover:text-forest"
+              >
+                {q}
+              </button>
+            ))}
+          </div>
+
+          {/* Conversation Thread */}
+          <div className="mt-5 flex-1 space-y-4 overflow-y-auto max-h-[460px] pr-1">
+            {messages.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-stone-200 bg-paper p-8 text-center text-sm text-stone-500">
+                Tap any question above or type your own below to get an instant explanation backed by your shop numbers.
+              </div>
+            ) : (
+              messages.map((m) => (
+                <div key={m.id} className="space-y-2.5">
+                  <div className="ml-auto max-w-[85%] rounded-2xl rounded-tr-sm bg-forest px-4 py-2.5 text-sm font-medium text-white">
+                    {m.question}
+                  </div>
+                  <div className={`max-w-[95%] rounded-2xl rounded-tl-sm border p-4 text-sm leading-relaxed ${m.blocked ? "border-red-200 bg-red-50 text-red-900" : "border-stone-200 bg-paper text-ink"}`}>
+                    <div className="whitespace-pre-line">{m.answer.replace(/\*\*/g, "")}</div>
+                    {m.evidence?.length > 0 && (
+                      <div className="mt-3 flex flex-wrap gap-2 border-t border-stone-200/80 pt-3">
+                        {m.evidence.map((ev, idx) => (
+                          <span key={idx} className="rounded-lg bg-white px-2.5 py-1 text-[11px] border border-stone-200">
+                            <span className="text-stone-500">{ev.label}: </span>
+                            <strong className="text-ink tabular-nums">{ev.value}</strong>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {m.warnings?.length > 0 && (
+                      <div className="mt-2.5 text-[11px] font-medium text-amber-800">
+                        Note: {m.warnings.join(" ")}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Input Bar */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              askQuestion();
+            }}
+            className="mt-4 flex gap-2 border-t border-stone-200 pt-4"
+          >
+            <input
+              type="text"
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              placeholder={lang === "sw" ? "Andika swali kuhusu pesa, madeni au stoo..." : "Ask about your cash, profit, stock, or customer debts..."}
+              className="input-field flex-1"
+            />
+            <button type="submit" disabled={asking || !question.trim()} className="btn-primary px-5">
+              <Send className="h-4 w-4" />
+              <span>{asking ? "Checking..." : "Ask"}</span>
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}
