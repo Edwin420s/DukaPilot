@@ -9,6 +9,7 @@ from app.models.entities import (
     Customer,
     Product,
     Reconciliation,
+    Supplier,
     SupplierInvoice,
 )
 from app.services.inventory_service import get_inventory_summary
@@ -19,6 +20,10 @@ def compute_working_capital(db: Session, business: Business) -> dict:
     """
     Operational Available Working Capital (AWC) formula:
     AWC = AvailableCash + EligibleReceivables - ImmediateObligations - ProtectedReserves
+
+    Returns an itemized, plain-language breakdown so shopkeepers never mistake
+    AWC for physical cash on hand and can inspect every receivable bucket,
+    included supplier bill, and protected reserve rule.
     """
     today = datetime.now(timezone.utc).date()
     balances = compute_account_balances(db, business.id)
@@ -26,7 +31,7 @@ def compute_working_capital(db: Session, business: Business) -> dict:
     payment_accounts = [b for b in balances if b["is_payment_account"]]
     available_cash = sum(b["balance_minor"] for b in payment_accounts)
 
-    # Receivables: only current (non-overdue, non-disputed) receivables qualify at configured eligibility %
+    # Receivables: ONLY non-overdue, non-disputed receivables qualify at configured eligibility %
     open_sales = (
         db.query(CreditSale)
         .filter(
@@ -41,9 +46,20 @@ def compute_working_capital(db: Session, business: Business) -> dict:
         for s in open_sales
         if s.status in ("unpaid", "partial") and s.due_date >= today
     )
-    overdue_receivables = max(total_receivables - current_receivables, 0)
+    disputed_receivables = sum(
+        max(s.total_minor - s.paid_minor, 0)
+        for s in open_sales
+        if s.status == "disputed"
+    )
+    overdue_only_receivables = sum(
+        max(s.total_minor - s.paid_minor, 0)
+        for s in open_sales
+        if s.status in ("unpaid", "partial") and s.due_date < today
+    )
+    overdue_receivables = overdue_only_receivables + disputed_receivables
     elig_pct = max(0, min(100, business.awc_receivable_eligibility_pct))
     eligible_receivables = (current_receivables * elig_pct) // 100
+    excluded_receivables = max(total_receivables - eligible_receivables, 0)
 
     # Immediate obligations: supplier invoices overdue or due within configured window
     payable_cutoff = today + timedelta(days=max(1, business.awc_payable_window_days))
@@ -53,18 +69,50 @@ def compute_working_capital(db: Session, business: Business) -> dict:
             SupplierInvoice.business_id == business.id,
             SupplierInvoice.status.in_(["unpaid", "partial"]),
         )
+        .order_by(SupplierInvoice.due_date.asc())
         .all()
     )
-    total_payables = sum(max(i.total_minor - i.paid_minor, 0) for i in open_invoices)
-    immediate_obligations = sum(
-        max(i.total_minor - i.paid_minor, 0)
-        for i in open_invoices
-        if i.due_date <= payable_cutoff
-    )
+    supplier_ids = list({i.supplier_id for i in open_invoices if i.supplier_id})
+    supplier_names: dict[str, str] = {}
+    if supplier_ids:
+        suppliers = (
+            db.query(Supplier.id, Supplier.name)
+            .filter(Supplier.business_id == business.id, Supplier.id.in_(supplier_ids))
+            .all()
+        )
+        supplier_names = {sid: sname for sid, sname in suppliers}
+
+    total_payables = 0
+    immediate_obligations = 0
+    later_obligations = 0
+    later_obligations_count = 0
+    included_obligations = []
+
+    for inv in open_invoices:
+        unpaid = max(inv.total_minor - inv.paid_minor, 0)
+        if unpaid <= 0:
+            continue
+        total_payables += unpaid
+        if inv.due_date <= payable_cutoff:
+            immediate_obligations += unpaid
+            included_obligations.append(
+                {
+                    "invoice_id": inv.id,
+                    "invoice_number": inv.invoice_number,
+                    "supplier_name": supplier_names.get(inv.supplier_id, "Supplier"),
+                    "due_date": inv.due_date.isoformat(),
+                    "unpaid_minor": unpaid,
+                    "is_overdue": inv.due_date < today,
+                }
+            )
+        else:
+            later_obligations += unpaid
+            later_obligations_count += 1
 
     # Protected reserves: fixed reserve + % safety buffer of positive available cash
+    fixed_reserve = int(business.awc_protected_reserve_minor)
     pct_reserve = (max(available_cash, 0) * max(0, min(90, business.awc_protected_reserve_pct))) // 100
-    protected_reserves = int(business.awc_protected_reserve_minor) + pct_reserve
+    protected_reserves = fixed_reserve + pct_reserve
 
     awc_minor = available_cash + eligible_receivables - immediate_obligations - protected_reserves
 
@@ -74,21 +122,33 @@ def compute_working_capital(db: Session, business: Business) -> dict:
         "total_receivables_minor": total_receivables,
         "current_receivables_minor": current_receivables,
         "overdue_receivables_minor": overdue_receivables,
+        "overdue_only_receivables_minor": overdue_only_receivables,
+        "disputed_receivables_minor": disputed_receivables,
         "eligible_receivables_minor": eligible_receivables,
+        "excluded_receivables_minor": excluded_receivables,
         "total_payables_minor": total_payables,
         "immediate_obligations_minor": immediate_obligations,
+        "later_obligations_minor": later_obligations,
+        "later_obligations_count": later_obligations_count,
+        "included_obligations": included_obligations,
+        "fixed_reserve_minor": fixed_reserve,
+        "pct_reserve_minor": pct_reserve,
         "protected_reserves_minor": protected_reserves,
         "available_working_capital_minor": awc_minor,
         "safe_to_spend_on_stock_minor": max(awc_minor, 0),
         "policy": {
             "receivable_eligibility_pct": elig_pct,
             "payable_window_days": business.awc_payable_window_days,
-            "protected_reserve_minor": int(business.awc_protected_reserve_minor),
+            "protected_reserve_minor": fixed_reserve,
             "protected_reserve_pct": business.awc_protected_reserve_pct,
         },
+        "not_physical_cash_notice": (
+            "Estimated safe restocking budget — not extra cash in your till. "
+            "Actual money you hold right now is Cash & M-Pesa only; overdue and disputed customer debts count at 0%."
+        ),
         "formula_explanation": (
-            f"Available Cash + ({elig_pct}% of non-overdue Customer Credit) "
-            f"- Supplier Bills due within {business.awc_payable_window_days} days "
+            f"Available Cash + ({elig_pct}% of non-overdue, non-disputed Customer Credit) "
+            f"- {len(included_obligations)} Supplier Bill(s) due within {business.awc_payable_window_days} days "
             f"- Protected Safety Reserve ({business.awc_protected_reserve_pct}% + fixed reserve)"
         ),
         "payment_accounts": payment_accounts,
