@@ -244,3 +244,86 @@ export default function AppShell({ children }) {
         ))}
       </div>
 
+      {/* User profile footer */}
+      <div className="mt-6 border-t border-stone-200 pt-4">
+        <div className="flex items-center justify-between gap-2 px-2">
+          <div className="min-w-0">
+            <div className="truncate text-sm font-semibold text-ink">{user.full_name}</div>
+            <div className="truncate text-xs text-stone-500">{user.email}</div>
+          </div>
+          <button
+            type="button"
+            onClick={handleSignOut}
+            className="rounded-lg p-2 text-stone-500 hover:bg-red-50 hover:text-red-700"
+            title={t("actions.signOut")}
+          >
+            <LogOut className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex min-h-screen bg-paper text-ink">
+      {/* Desktop Calm Sidebar */}
+      <aside className="no-print hidden w-64 shrink-0 flex-col border-r border-stone-200 bg-white lg:flex">
+        <div className="flex items-center gap-2.5 border-b border-stone-200 px-5 py-4">
+          <Link href="/app" className="flex items-center gap-2.5">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-forest text-base font-extrabold text-white">
+              D
+            </span>
+            <div>
+              <div className="text-base font-extrabold tracking-tight text-ink leading-none">DukaPilot</div>
+              <div className="text-[11px] font-medium text-stone-500">{t("brandTagline")}</div>
+            </div>
+          </Link>
+        </div>
+        {renderSidebarLinks(undefined)}
+      </aside>
+
+      {/* Mobile Slide-Over Drawer */}
+      {mobileMenu && (
+        <div className="fixed inset-0 z-50 flex lg:hidden">
+          <div className="fixed inset-0 bg-ink/40" onClick={() => setMobileMenu(false)} />
+          <aside className="relative z-10 flex w-72 max-w-[85vw] flex-col bg-white shadow-soft">
+            <div className="flex items-center justify-between border-b border-stone-200 px-5 py-4">
+              <div className="flex items-center gap-2">
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-forest text-sm font-extrabold text-white">
+                  D
+                </span>
+                <span className="font-extrabold text-ink">DukaPilot</span>
+              </div>
+              <button type="button" onClick={() => setMobileMenu(false)} className="rounded-lg p-1.5 text-stone-500">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            {renderSidebarLinks(() => setMobileMenu(false))}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Top Bar */}
+        <header className="no-print sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-stone-200 bg-white/95 px-4 py-3 backdrop-blur sm:px-6">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileMenu(true)}
+              className="rounded-xl p-2 text-stone-700 hover:bg-stone-100 lg:hidden"
+              aria-label="Open menu"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <div className="min-w-0">
+              <div className="truncate text-sm font-bold text-ink sm:text-base">
+                {activeBusiness ? activeBusiness.name : "DukaPilot"}
+              </div>
+              <div className="hidden text-xs text-stone-500 sm:block">
+                {activeBusiness ? `${activeBusiness.business_type} · ${activeBusiness.location}` : "Workspace"}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
