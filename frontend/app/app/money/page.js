@@ -212,3 +212,166 @@ export default function MoneyPage() {
         </div>
       </div>
 
+      {/* Accounts Grid */}
+      <div className="card p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 pb-4">
+          <div>
+            <div className="text-xs font-bold uppercase tracking-wider text-stone-500">Combined Cash &amp; Bank Balance</div>
+            <div className="mt-1 text-3xl font-extrabold text-ink tabular-nums">{formatMoney(totalCash, curr)}</div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {["owner", "manager", "accountant"].includes(activeBusiness?.role) && (
+              <button type="button" onClick={openOpeningBalancesModal} className="btn-secondary">
+                Set Opening Balances
+              </button>
+            )}
+            <button type="button" onClick={() => setAddOpen(true)} className="btn-secondary">
+              <Plus className="h-4 w-4" /> Add Account
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {accounts.map((acc) => (
+            <div key={acc.id} className="rounded-2xl border border-stone-200 bg-paper p-4">
+              <div className="flex items-start justify-between">
+                <div>
+                  <div className="text-sm font-bold text-ink">{acc.name}</div>
+                  <div className="text-xs text-stone-500">
+                    {acc.provider_name || acc.account_type.replace("_", " ")} {acc.account_ref ? `· ${acc.account_ref}` : ""}
+                  </div>
+                </div>
+                <Wallet className="h-4 w-4 text-forest" />
+              </div>
+              <div className="mt-3 text-2xl font-extrabold text-ink tabular-nums">{formatMoney(acc.balance_minor, curr)}</div>
+              <div className="mt-3 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReconForm({ account_id: acc.id, counted_balance: "", notes: "", post_adjustment: false });
+                    setActiveRecon(null);
+                    setReconOpen(true);
+                  }}
+                  className="text-xs font-bold text-forest hover:underline"
+                >
+                  Run Cash Check &rarr;
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Reconciliation History */}
+      <div className="card p-6">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-base font-bold text-ink">Daily Cash Count History</h2>
+            <p className="text-xs text-stone-500">Every physical count compared against your expected ledger balance.</p>
+          </div>
+        </div>
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-stone-200 text-xs uppercase text-stone-500">
+                <th className="pb-2.5">Date</th>
+                <th className="pb-2.5">Account</th>
+                <th className="pb-2.5 text-right">Expected</th>
+                <th className="pb-2.5 text-right">Counted</th>
+                <th className="pb-2.5 text-right">Difference</th>
+                <th className="pb-2.5">Status</th>
+                <th className="pb-2.5">Notes</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-stone-100">
+              {recons.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-6 text-center text-stone-500">
+                    No cash checks recorded yet. Click &ldquo;Count &amp; Reconcile Cash&rdquo; above to verify your drawer.
+                  </td>
+                </tr>
+              ) : (
+                recons.map((r) => (
+                  <tr key={r.id}>
+                    <td className="py-3 font-medium">{r.reconciliation_date}</td>
+                    <td className="py-3 font-semibold text-ink">{r.account_name}</td>
+                    <td className="py-3 text-right tabular-nums">{formatMoney(r.expected_balance_minor, curr)}</td>
+                    <td className="py-3 text-right tabular-nums">{formatMoney(r.counted_balance_minor, curr)}</td>
+                    <td className={`py-3 text-right font-bold tabular-nums ${r.variance_minor === 0 ? "text-emerald-700" : "text-red-700"}`}>
+                      {r.variance_minor === 0 ? "Exact Match" : formatMoney(r.variance_minor, curr, { showPlus: true })}
+                    </td>
+                    <td className="py-3"><StatusBadge status={r.status} /></td>
+                    <td className="py-3 text-xs text-stone-500">{r.notes || "-"}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* M-Pesa Verification Log */}
+      <div className="card p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <Smartphone className="h-4 w-4 text-forest" />
+              <h2 className="text-base font-bold text-ink">M-Pesa Verification Log</h2>
+            </div>
+            <p className="mt-0.5 text-xs text-stone-500">
+              {mpesaStatus?.policy || "Distinguishes manually typed M-Pesa codes from independently verified provider settlements."}
+            </p>
+          </div>
+          <button type="button" onClick={() => setMpesaModal(true)} className="btn-secondary">
+            <Plus className="h-4 w-4" /> Log M-Pesa Code
+          </button>
+        </div>
+
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-stone-200 text-xs uppercase text-stone-500">
+                <th className="pb-2.5">M-Pesa Code</th>
+                <th className="pb-2.5">Payer / Phone</th>
+                <th className="pb-2.5 text-right">Amount</th>
+                <th className="pb-2.5">Verification Level</th>
+                <th className="pb-2.5">Recorded</th>
+                <th className="pb-2.5 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-stone-100">
+              {mpesaTxs.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-6 text-center text-stone-500">No M-Pesa codes logged yet.</td>
+                </tr>
+              ) : (
+                mpesaTxs.map((m) => (
+                  <tr key={m.id}>
+                    <td className="py-3 font-mono text-xs font-bold text-ink">{m.mpesa_receipt}</td>
+                    <td className="py-3 text-stone-600">{m.payer_name || m.phone_number || "Walk-in customer"}</td>
+                    <td className="py-3 text-right font-bold tabular-nums">{formatMoney(m.amount_minor, curr)}</td>
+                    <td className="py-3"><StatusBadge status={m.verification_status} /></td>
+                    <td className="py-3 text-xs text-stone-500">{m.transacted_at.slice(0, 10)}</td>
+                    <td className="py-3 text-right">
+                      {m.verification_status !== "provider_verified" ? (
+                        <button
+                          type="button"
+                          disabled={verifyingId === m.id}
+                          onClick={() => handleVerifyMpesa(m)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-forest-soft px-2.5 py-1 text-xs font-bold text-forest hover:bg-forest hover:text-white transition disabled:opacity-50"
+                        >
+                          <ShieldCheck className="h-3.5 w-3.5" />
+                          {verifyingId === m.id ? "Verifying..." : "Verify via M-Pesa"}
+                        </button>
+                      ) : (
+                        <span className="text-xs font-semibold text-emerald-700">Verified</span>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
