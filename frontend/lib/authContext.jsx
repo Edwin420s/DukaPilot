@@ -172,3 +172,85 @@ export function AppProvider({ children }) {
     }
   }, [effectiveOnline, activeBusinessId, pendingOps, syncing, syncOfflineNow]);
 
+  const selectBusiness = useCallback((id) => {
+    setActiveBusinessId(id);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(ACTIVE_BIZ_KEY, id);
+    }
+    triggerRefresh();
+  }, [triggerRefresh]);
+
+  const signOut = useCallback(async () => {
+    try {
+      await apiRequest("/auth/logout", { method: "POST" });
+    } catch {
+      // ignore
+    }
+    setStoredToken("");
+    await clearAllOfflineData();
+    if (typeof window !== "undefined") {
+      window.localStorage.removeItem(ACTIVE_BIZ_KEY);
+    }
+    setUser(null);
+    setBusinesses([]);
+    setActiveBusinessId("");
+    setPendingOps([]);
+  }, []);
+
+  const demoSignIn = useCallback(async (role = "owner") => {
+    const res = await apiRequest(`/auth/demo-login?role=${role}`, { method: "POST" });
+    if (res.access_token) setStoredToken(res.access_token);
+    await loadSession();
+    return res;
+  }, [loadSession]);
+
+  const openQuickRecord = useCallback((txType = "cash_sale") => {
+    setQuickRecordInitialType(txType);
+    setQuickRecordOpen(true);
+  }, []);
+
+  const activeBusiness = businesses.find((b) => b.id === activeBusinessId) || null;
+
+  return (
+    <AppContext.Provider
+      value={{
+        user,
+        businesses,
+        activeBusiness,
+        activeBusinessId,
+        loadingAuth,
+        lang,
+        setLang,
+        t,
+        isOnline,
+        effectiveOnline,
+        simulateOffline,
+        setSimulateOffline,
+        pendingOps,
+        refreshPendingOps,
+        syncing,
+        syncOfflineNow,
+        loadSession,
+        selectBusiness,
+        signOut,
+        demoSignIn,
+        quickRecordOpen,
+        setQuickRecordOpen,
+        quickRecordInitialType,
+        openQuickRecord,
+        refreshTick,
+        triggerRefresh,
+        toast,
+        showToast,
+      }}
+    >
+      {children}
+    </AppContext.Provider>
+  );
+}
+
+export function useApp() {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error("useApp must be used inside AppProvider");
+  return ctx;
+}
