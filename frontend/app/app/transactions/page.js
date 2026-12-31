@@ -684,3 +684,168 @@ export default function TransactionsPage() {
       </Modal>
 
       {/* Post Manual Journal Entry Modal (Accountants & Owners) */}
+      <Modal
+        open={manualModalOpen}
+        onClose={() => setManualModalOpen(false)}
+        title="Post Manual Journal Entry"
+        subtitle="Debits must strictly equal credits in exact currency units."
+        maxWidth="max-w-2xl"
+      >
+        <form onSubmit={handlePostManualJournal} className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div>
+              <label className="label-text">Reference</label>
+              <input
+                required
+                type="text"
+                value={manualForm.reference}
+                onChange={(e) => setManualForm({ ...manualForm, reference: e.target.value })}
+                className="input-field font-mono"
+              />
+            </div>
+            <div>
+              <label className="label-text">Entry Date</label>
+              <input
+                required
+                type="date"
+                value={manualForm.entry_date}
+                onChange={(e) => setManualForm({ ...manualForm, entry_date: e.target.value })}
+                className="input-field"
+              />
+            </div>
+            <div>
+              <label className="label-text">Description</label>
+              <input
+                required
+                type="text"
+                value={manualForm.description}
+                onChange={(e) => setManualForm({ ...manualForm, description: e.target.value })}
+                placeholder="e.g. Month-end accrual"
+                className="input-field"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="label-text">Journal Lines</span>
+              <button
+                type="button"
+                onClick={() =>
+                  setManualForm((prev) => ({
+                    ...prev,
+                    lines: [...prev.lines, { account_id: allAccounts[0]?.id || "", debit: "", credit: "", memo: "" }],
+                  }))
+                }
+                className="text-xs font-bold text-forest hover:underline"
+              >
+                + Add Line
+              </button>
+            </div>
+            {manualForm.lines.map((ln, idx) => (
+              <div key={idx} className="grid gap-2 rounded-xl border border-stone-200 bg-paper p-2.5 sm:grid-cols-12">
+                <select
+                  value={ln.account_id}
+                  onChange={(e) => {
+                    const next = [...manualForm.lines];
+                    next[idx] = { ...next[idx], account_id: e.target.value };
+                    setManualForm({ ...manualForm, lines: next });
+                  }}
+                  className="input-field sm:col-span-5 text-xs"
+                >
+                  {allAccounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.code} — {a.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder="Debit"
+                  value={ln.debit}
+                  onChange={(e) => {
+                    const next = [...manualForm.lines];
+                    next[idx] = { ...next[idx], debit: e.target.value, credit: e.target.value ? "" : next[idx].credit };
+                    setManualForm({ ...manualForm, lines: next });
+                  }}
+                  className="input-field sm:col-span-2 text-xs tabular-nums"
+                />
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder="Credit"
+                  value={ln.credit}
+                  onChange={(e) => {
+                    const next = [...manualForm.lines];
+                    next[idx] = { ...next[idx], credit: e.target.value, debit: e.target.value ? "" : next[idx].debit };
+                    setManualForm({ ...manualForm, lines: next });
+                  }}
+                  className="input-field sm:col-span-2 text-xs tabular-nums"
+                />
+                <input
+                  type="text"
+                  placeholder="Memo"
+                  value={ln.memo}
+                  onChange={(e) => {
+                    const next = [...manualForm.lines];
+                    next[idx] = { ...next[idx], memo: e.target.value };
+                    setManualForm({ ...manualForm, lines: next });
+                  }}
+                  className="input-field sm:col-span-3 text-xs"
+                />
+              </div>
+            ))}
+            {(() => {
+              const td = manualForm.lines.reduce((s, l) => s + parseMajorToMinor(l.debit), 0);
+              const tc = manualForm.lines.reduce((s, l) => s + parseMajorToMinor(l.credit), 0);
+              const balanced = td > 0 && td === tc;
+              return (
+                <div className={`flex items-center justify-between rounded-xl px-4 py-2 text-xs font-bold ${balanced ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900"}`}>
+                  <span>Debits: {formatMoney(td, curr)} · Credits: {formatMoney(tc, curr)}</span>
+                  <span>{balanced ? "Balanced" : "Must Balance"}</span>
+                </div>
+              );
+            })()}
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setManualModalOpen(false)} className="btn-secondary">Cancel</button>
+            <button type="submit" disabled={postingJournal} className="btn-primary">
+              {postingJournal ? "Posting..." : "Post Journal Entry"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Reverse Manual Journal Entry Modal */}
+      <Modal
+        open={!!reverseJournalTarget}
+        onClose={() => setReverseJournalTarget(null)}
+        title="Reverse Journal Entry"
+        subtitle={reverseJournalTarget ? `Creates an opposite mirror entry for ${reverseJournalTarget.reference}.` : ""}
+      >
+        <form onSubmit={handleReverseJournal} className="space-y-4">
+          <div>
+            <label className="label-text">Reason for Reversal</label>
+            <input
+              required
+              minLength={3}
+              type="text"
+              value={reverseJournalReason}
+              onChange={(e) => setReverseJournalReason(e.target.value)}
+              placeholder="e.g. Correcting accrual account"
+              className="input-field"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setReverseJournalTarget(null)} className="btn-secondary">Cancel</button>
+            <button type="submit" className="btn-danger">Confirm Reversal</button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}
