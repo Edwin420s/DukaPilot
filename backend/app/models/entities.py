@@ -316,3 +316,108 @@ class CreditSale(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class CustomerPayment(Base):
+    __tablename__ = "customer_payments"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    customer_id: Mapped[str] = mapped_column(ForeignKey("customers.id"), index=True)
+    credit_sale_id: Mapped[str | None] = mapped_column(ForeignKey("credit_sales.id"), nullable=True)
+    transaction_id: Mapped[str] = mapped_column(ForeignKey("business_transactions.id"), index=True)
+    amount_minor: Mapped[int] = mapped_column(BigInteger)
+    payment_method: Mapped[str] = mapped_column(String(24), default="cash")
+    account_id: Mapped[str] = mapped_column(ForeignKey("financial_accounts.id"))
+    payment_date: Mapped[date] = mapped_column(Date, default=today_utc)
+    notes: Mapped[str] = mapped_column(String(300), default="")
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SupplierInvoice(Base):
+    __tablename__ = "supplier_invoices"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    supplier_id: Mapped[str] = mapped_column(ForeignKey("suppliers.id"), index=True)
+    transaction_id: Mapped[str] = mapped_column(ForeignKey("business_transactions.id"), index=True)
+    invoice_number: Mapped[str] = mapped_column(String(80))
+    total_minor: Mapped[int] = mapped_column(BigInteger)
+    paid_minor: Mapped[int] = mapped_column(BigInteger, default=0)
+    due_date: Mapped[date] = mapped_column(Date, index=True)
+    status: Mapped[str] = mapped_column(String(20), default="unpaid")  # unpaid|partial|paid|reversed
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SupplierPayment(Base):
+    __tablename__ = "supplier_payments"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    supplier_id: Mapped[str] = mapped_column(ForeignKey("suppliers.id"), index=True)
+    supplier_invoice_id: Mapped[str | None] = mapped_column(ForeignKey("supplier_invoices.id"), nullable=True)
+    transaction_id: Mapped[str] = mapped_column(ForeignKey("business_transactions.id"), index=True)
+    amount_minor: Mapped[int] = mapped_column(BigInteger)
+    payment_method: Mapped[str] = mapped_column(String(24), default="mpesa")
+    account_id: Mapped[str] = mapped_column(ForeignKey("financial_accounts.id"))
+    payment_date: Mapped[date] = mapped_column(Date, default=today_utc)
+    notes: Mapped[str] = mapped_column(String(300), default="")
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class StockMovement(Base):
+    __tablename__ = "stock_movements"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    product_id: Mapped[str] = mapped_column(ForeignKey("products.id"), index=True)
+    supplier_id: Mapped[str | None] = mapped_column(ForeignKey("suppliers.id"), nullable=True)
+    transaction_id: Mapped[str | None] = mapped_column(ForeignKey("business_transactions.id"), nullable=True)
+    # opening | purchase | sale | adjustment | return_in | return_out | damaged | transfer
+    movement_type: Mapped[str] = mapped_column(String(24), index=True)
+    quantity_delta: Mapped[int] = mapped_column(Integer)
+    unit_cost_minor: Mapped[int] = mapped_column(BigInteger, default=0)
+    total_cost_minor: Mapped[int] = mapped_column(BigInteger, default=0)
+    balance_after: Mapped[int] = mapped_column(Integer, default=0)
+    notes: Mapped[str] = mapped_column(String(300), default="")
+    movement_date: Mapped[date] = mapped_column(Date, default=today_utc, index=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# ============================================================================
+# 5. RECONCILIATION & RECEIPT ATTACHMENTS
+# ============================================================================
+
+class Reconciliation(Base):
+    __tablename__ = "reconciliations"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("financial_accounts.id"), index=True)
+    reconciliation_date: Mapped[date] = mapped_column(Date, default=today_utc)
+    expected_balance_minor: Mapped[int] = mapped_column(BigInteger)
+    counted_balance_minor: Mapped[int] = mapped_column(BigInteger)
+    variance_minor: Mapped[int] = mapped_column(BigInteger)  # counted - expected
+    status: Mapped[str] = mapped_column(String(20), default="in_progress")  # in_progress | completed
+    notes: Mapped[str] = mapped_column(Text, default="")
+    adjustment_entry_id: Mapped[str | None] = mapped_column(ForeignKey("journal_entries.id"), nullable=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    completed_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Attachment(Base):
+    __tablename__ = "attachments"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    transaction_id: Mapped[str | None] = mapped_column(ForeignKey("business_transactions.id"), nullable=True, index=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(120))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    storage_key: Mapped[str] = mapped_column(String(255), unique=True)
+    uploaded_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# ============================================================================
+# 6. INTELLIGENCE, AI, NOTIFICATIONS & INTEGRATIONS
+# ============================================================================
+
