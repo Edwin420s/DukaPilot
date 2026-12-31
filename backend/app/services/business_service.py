@@ -153,3 +153,69 @@ def create_custom_payment_account(
     return acc
 
 
+def invite_team_member(
+    db: Session,
+    *,
+    business: Business,
+    actor: User,
+    email: str,
+    full_name: str,
+    role: str,
+    temporary_password: str | None = None,
+) -> dict:
+    clean_email = email.lower().strip()
+    target_user = db.query(User).filter_by(email=clean_email).first()
+    created_new = False
+    temp_pwd_used = None
+    if not target_user:
+        temp_pwd_used = temporary_password or "DukaStaff2027!"
+        target_user = User(
+            email=clean_email,
+            full_name=full_name.strip() or clean_email.split("@")[0].title(),
+            password_hash=hash_password(temp_pwd_used),
+            is_email_verified=True,
+        )
+        db.add(target_user)
+        db.flush()
+        created_new = True
+
+    existing = (
+        db.query(Membership)
+        .filter_by(user_id=target_user.id, business_id=business.id)
+        .first()
+    )
+    if existing:
+        existing.role = role
+        existing.status = "active"
+        membership = existing
+    else:
+        membership = Membership(
+            user_id=target_user.id,
+            business_id=business.id,
+            role=role,
+            status="active",
+            invited_by=actor.id,
+        )
+        db.add(membership)
+        db.flush()
+
+    record_audit(
+        db,
+        business_id=business.id,
+        actor_user_id=actor.id,
+        action="team.member.invited",
+        resource_type="membership",
+        resource_id=membership.id,
+        detail=f"email={clean_email}; role={role}",
+    )
+    db.commit()
+    return {
+        "membership_id": membership.id,
+        "user_id": target_user.id,
+        "email": target_user.email,
+        "full_name": target_user.full_name,
+        "role": membership.role,
+        "status": membership.status,
+        "created_account": created_new,
+        "temporary_password": temp_pwd_used if created_new else None,
+    }
