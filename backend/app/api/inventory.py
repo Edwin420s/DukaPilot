@@ -129,3 +129,74 @@ def inventory_valuation(business_id: str, db: Session = Depends(get_db), user: U
 
 
 @router.get("/businesses/{business_id}/expense-categories")
+def list_expense_categories(business_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    require_permission(db, user, business_id, "expenses.view")
+    cats = (
+        db.query(ExpenseCategory)
+        .filter_by(business_id=business_id, is_active=True)
+        .order_by(ExpenseCategory.name.asc())
+        .all()
+    )
+    return [{"id": c.id, "name": c.name, "account_id": c.account_id, "is_default": c.is_default} for c in cats]
+
+
+@router.post("/businesses/{business_id}/expense-categories", status_code=201)
+def create_expense_category(
+    business_id: str,
+    payload: ExpenseCategoryIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    require_permission(db, user, business_id, "expenses.manage")
+    name = payload.name.strip()
+    if db.query(ExpenseCategory).filter_by(business_id=business_id, name=name).first():
+        raise HTTPException(status_code=409, detail="An expense category with this name already exists.")
+    biz = db.get(Business, business_id)
+    existing_codes = {r[0] for r in db.query(FinancialAccount.code).filter_by(business_id=business_id).all()}
+    code_num = 6200
+    while str(code_num) in existing_codes:
+        code_num += 10
+    acc = FinancialAccount(
+        business_id=business_id,
+        code=str(code_num),
+        name=name,
+        category="expense",
+        normal_balance="debit",
+        account_type="operating_expense",
+        is_payment_account=False,
+        is_system=False,
+        currency=biz.currency,
+    )
+    db.add(acc)
+    db.flush()
+    cat = ExpenseCategory(business_id=business_id, name=name, account_id=acc.id, is_default=False)
+    db.add(cat)
+    db.commit()
+    db.refresh(cat)
+    return {"id": cat.id, "name": cat.name, "account_id": cat.account_id, "is_default": cat.is_default}
+
+
+@router.get("/businesses/{business_id}/expenses")
+def list_expenses_and_withdrawals(business_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Returns shop operating expenses and personal withdrawals side-by-side so they are never confused."""
+    require_permission(db, user, business_id, "expenses.view")
+    exp_rows = (
+        db.query(BusinessTransaction)
+        .filter_by(business_id=business_id, tx_type="expense", status="confirmed")
+        .order_by(BusinessTransaction.tx_date.desc(), BusinessTransaction.created_at.desc())
+        .limit(100)
+        .all()
+    )
+    wd_rows = (
+        db.query(BusinessTransaction)
+        .filter_by(business_id=business_id, tx_type="owner_withdrawal", status="confirmed")
+        .order_by(BusinessTransaction.tx_date.desc(), BusinessTransaction.created_at.desc())
+        .limit(100)
+        .all()
+    )
+    return {
+        "operating_expenses_total_minor": sum(e.amount_minor for e in exp_rows),
+        "personal_withdrawals_total_minor": sum(w.amount_minor for w in wd_rows),
+        "expenses": [serialize_transaction(db, e) for e in exp_rows],
+        "personal_withdrawals": [serialize_transaction(db, w) for w in wd_rows],
+    }
