@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dukapilot-api"
+version = "1.0.0"
+description = "DukaPilot Business Financial Intelligence & Control Platform API"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115,<1",
+  "uvicorn[standard]>=0.30,<1",
+  "sqlalchemy>=2.0,<3",
+  "alembic>=1.13,<2",
+  "pydantic-settings>=2.5,<3",
+  "email-validator>=2.2,<3",
+  "argon2-cffi>=23.1,<26",
+  "PyJWT>=2.9,<3",
+  "python-multipart>=0.0.9,<1",
+  "httpx>=0.27,<1",
+  "pyotp>=2.9,<3",
+  "openpyxl>=3.1,<4",
+  "reportlab>=4.2,<5",
+  "redis>=5.0,<6",
+  "celery>=5.4,<6",
+]
+
+[project.optional-dependencies]
+postgres = ["psycopg>=3.2,<4"]
+dev = ["pytest>=8,<10", "ruff>=0.6,<1"]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+ignore = ["E501"]
