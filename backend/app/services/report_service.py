@@ -292,3 +292,111 @@ def generate_report_data(
             },
         }
 
+    if report_type == "expense_report":
+        prof = get_profitability_analytics(db, business, period_start=p_start, period_end=p_end)
+        rows = [[e["code"], e["account_name"], _fmt(e["amount_minor"], curr)] for e in prof["expense_breakdown"]]
+        rows.append(["", "Total Shop Operating Expenses", _fmt(prof["operating_expenses_minor"], curr)])
+        rows.append(["3100", "Separate: Personal Withdrawals (Owner Drawings)", _fmt(prof["personal_withdrawals_minor"], curr)])
+        return {
+            **base_meta,
+            "title": "Business Expense Breakdown Report",
+            "columns": ["Code", "Expense Category", "Amount"],
+            "rows": rows,
+            "summary": {
+                "operating_expenses_minor": prof["operating_expenses_minor"],
+                "personal_withdrawals_minor": prof["personal_withdrawals_minor"],
+            },
+        }
+
+    if report_type == "product_profitability":
+        prof = get_profitability_analytics(db, business, period_start=p_start, period_end=p_end)
+        rows = [
+            [
+                p["product_name"],
+                str(p["units_sold"]),
+                _fmt(p["revenue_minor"], curr),
+                _fmt(p["cogs_minor"], curr),
+                _fmt(p["gross_profit_minor"], curr),
+                f"{p['margin_pct']}%",
+            ]
+            for p in prof["product_profitability"]
+        ]
+        return {
+            **base_meta,
+            "title": "Product Profitability Report",
+            "columns": ["Product", "Units Sold", "Revenue", "Cost of Goods", "Gross Profit", "Margin %"],
+            "rows": rows,
+            "summary": {"products_analyzed": len(rows)},
+        }
+
+    # reconciliation_report
+    recons = (
+        db.query(Reconciliation)
+        .filter(
+            Reconciliation.business_id == business.id,
+            Reconciliation.reconciliation_date >= p_start,
+            Reconciliation.reconciliation_date <= p_end,
+        )
+        .order_by(Reconciliation.reconciliation_date.desc())
+        .all()
+    )
+    ser = [serialize_reconciliation(db, r) for r in recons]
+    rows = [
+        [
+            r["reconciliation_date"],
+            r["account_name"],
+            _fmt(r["expected_balance_minor"], curr),
+            _fmt(r["counted_balance_minor"], curr),
+            _fmt(r["variance_minor"], curr),
+            r["status"].title(),
+            r["notes"] or "-",
+        ]
+        for r in ser
+    ]
+    return {
+        **base_meta,
+        "title": "Cash & Account Reconciliation Report",
+        "columns": ["Date", "Account", "Expected", "Counted", "Difference", "Status", "Notes"],
+        "rows": rows,
+        "summary": {
+            "sessions_count": len(ser),
+            "total_variance_minor": sum(r["variance_minor"] for r in ser),
+        },
+    }
+
+
+def render_csv_bytes(report: dict) -> bytes:
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow([report["title"]])
+    writer.writerow([f"Business: {report['business_name']}", f"Period: {report['period_start']} to {report['period_end']}", f"Currency: {report['currency']}"])
+    writer.writerow([])
+    writer.writerow(report["columns"])
+    for row in report["rows"]:
+        writer.writerow(row)
+    return ("\ufeff" + buf.getvalue()).encode("utf-8")
+
+
+def render_xlsx_bytes(report: dict) -> bytes:
+    wb = Workbook()
+    ws = wb.active
+    ws.title = report["report_type"][:31]
+    ws.append([report["title"]])
+    ws["A1"].font = Font(bold=True, size=14, color="17211D")
+    ws.append([f"Business: {report['business_name']}", f"Period: {report['period_start']} to {report['period_end']}", f"Currency: {report['currency']}"])
+    ws.append([])
+    ws.append(report["columns"])
+    header_fill = PatternFill(start_color="245B45", end_color="245B45", fill_type="solid")
+    for cell in ws[4]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = header_fill
+    for row in report["rows"]:
+        ws.append(row)
+    for col in ws.columns:
+        max_len = max((len(str(c.value or "")) for c in col), default=12)
+        ws.column_dimensions[col[0].column_letter].width = min(max_len + 4, 42)
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+
