@@ -88,3 +88,98 @@ export default function HomePage() {
     };
   }, []);
 
+  async function handleTryDemo() {
+    setOpeningDemo(true);
+    try {
+      await demoSignIn("owner");
+      router.push("/app");
+    } finally {
+      setOpeningDemo(false);
+    }
+  }
+
+  const curr = snapshot?.currency || "KES";
+
+  return (
+    <div className="flex min-h-screen flex-col bg-paper">
+      <PublicNavbar />
+
+      {/* Hero Section */}
+      <section className="border-b border-stone-200/80 bg-white">
+        <div className="mx-auto grid max-w-6xl items-center gap-12 px-5 py-14 sm:px-6 lg:grid-cols-12 lg:py-20">
+          <div className="lg:col-span-6">
+            <div className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-forest-soft px-3.5 py-1.5 text-xs font-bold text-forest">
+              <span>Built for independent shops &amp; minimarts</span>
+            </div>
+            <h1 className="mt-5 text-4xl font-extrabold leading-[1.12] tracking-tight text-ink sm:text-5xl">
+              Know where every shilling goes. Restock with confidence.
+            </h1>
+            <p className="mt-5 max-w-xl text-base leading-7 text-stone-600 sm:text-lg">
+              DukaPilot helps shop owners understand today&apos;s cash, separate business from household spending, recover customer credit, and see how much money is genuinely safe to spend on new stock.
+            </p>
+
+            <div className="mt-8 flex flex-wrap items-center gap-3">
+              <Link href="/register" className="btn-primary px-6 py-3.5 text-base shadow-sm">
+                Start Free — Set Up Your Shop
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+              <button
+                type="button"
+                onClick={handleTryDemo}
+                disabled={openingDemo}
+                className="btn-secondary px-6 py-3.5 text-base"
+              >
+                {openingDemo ? "Opening Demo Shop..." : "Explore Live Demo Shop"}
+              </button>
+            </div>
+
+            <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs font-medium text-stone-500">
+              <span className="inline-flex items-center gap-1.5">
+                <CheckCircle2 className="h-4 w-4 text-forest" /> No till replacement needed
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <CheckCircle2 className="h-4 w-4 text-forest" /> Works offline on any phone
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <CheckCircle2 className="h-4 w-4 text-forest" /> English &amp; Kiswahili
+              </span>
+            </div>
+          </div>
+
+          {/* Live Database-Backed Product Preview Card */}
+          <div className="lg:col-span-6">
+            <div className="rounded-3xl border border-stone-200 bg-paper p-5 shadow-soft sm:p-6">
+              {loadingSnapshot ? (
+                <div className="space-y-4 animate-pulse">
+                  <div className="flex items-center justify-between border-b border-stone-200 pb-4">
+                    <div className="space-y-2">
+                      <div className="h-3 w-28 rounded bg-stone-200" />
+                      <div className="h-5 w-52 rounded bg-stone-200" />
+                    </div>
+                    <div className="h-6 w-28 rounded-full bg-stone-200" />
+                  </div>
+                  <div className="h-28 rounded-2xl bg-forest/20" />
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="h-24 rounded-2xl bg-white border border-stone-200" />
+                    <div className="h-24 rounded-2xl bg-white border border-stone-200" />
+                    <div className="h-24 rounded-2xl bg-white border border-stone-200" />
+                    <div className="h-24 rounded-2xl bg-white border border-stone-200" />
+                  </div>
+                  <div className="h-12 rounded-2xl bg-amber-100/60" />
+                </div>
+              ) : snapshot ? (
+                <>
+                  <div className="flex items-center justify-between border-b border-stone-200 pb-4">
+                    <div>
+                      <div className="text-xs font-bold uppercase tracking-wider text-forest">
+                        Live Demo Shop Summary
+                      </div>
+                      <div className="text-base font-bold text-ink">
+                        {snapshot.business_name} · {snapshot.location}
+                      </div>
+                    </div>
+                    <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
+                      Live Ledger Data
+                    </span>
+                  </div>
+
