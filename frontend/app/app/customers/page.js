@@ -102,3 +102,94 @@ export default function CustomersPage() {
     }
   }
 
+  async function openStatement(custId) {
+    try {
+      const st = await apiRequest(`/businesses/${activeBusinessId}/customers/${custId}/statement`);
+      setStatement(st);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  async function handleSendReminder(cust) {
+    try {
+      const res = await apiRequest(`/businesses/${activeBusinessId}/customers/${cust.id}/remind`, {
+        method: "POST",
+        body: { channel: "sms" },
+      });
+      showToast(`Reminder logged for ${cust.name}: "${res.message_preview.slice(0, 70)}..."`);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  async function handleSaveDispute(e) {
+    e.preventDefault();
+    if (!disputeTarget) return;
+    try {
+      await apiRequest(`/businesses/${activeBusinessId}/credit-sales/${disputeTarget.id}/dispute`, {
+        method: "PATCH",
+        body: { dispute_note: disputeNote, status: "disputed" },
+      });
+      setDisputeTarget(null);
+      setDisputeNote("");
+      if (statement) await openStatement(statement.customer.id);
+      triggerRefresh();
+      showToast("Dispute note saved on credit record.");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  function openEditCustomer(c) {
+    setEditTarget(c);
+    setEditForm({
+      name: c.name || "",
+      phone: c.phone || "",
+      email: c.email || "",
+      credit_limit: c.credit_limit_minor ? String(c.credit_limit_minor / 100) : "",
+      notes: c.notes || "",
+    });
+  }
+
+  async function handleUpdateCustomer(e) {
+    e.preventDefault();
+    if (!editTarget) return;
+    try {
+      await apiRequest(`/businesses/${activeBusinessId}/customers/${editTarget.id}`, {
+        method: "PATCH",
+        body: {
+          name: editForm.name,
+          phone: editForm.phone,
+          email: editForm.email,
+          credit_limit_minor: parseMajorToMinor(editForm.credit_limit),
+          notes: editForm.notes,
+        },
+      });
+      setEditTarget(null);
+      triggerRefresh();
+      showToast("Customer profile updated.");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight text-ink">Customers &amp; Credit Book</h1>
+          <p className="text-sm text-stone-500">
+            Every customer balance is calculated automatically from credit sales and repayments — never manually guessed.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => openQuickRecord("credit_sale")} className="btn-secondary">
+            <HandCoins className="h-4 w-4" /> Record Credit Sale
+          </button>
+          <button type="button" onClick={() => setAddOpen(true)} className="btn-primary">
+            <Plus className="h-4 w-4" /> Add Customer
+          </button>
+        </div>
+      </div>
+
