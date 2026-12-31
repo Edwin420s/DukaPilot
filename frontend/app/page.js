@@ -281,3 +281,93 @@ export default function HomePage() {
         </div>
       </section>
 
+      {/* How It Fits Into Your Day */}
+      <section className="border-y border-stone-200 bg-white">
+        <div className="mx-auto max-w-6xl px-5 py-16 sm:px-6">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div className="max-w-xl">
+              <div className="text-xs font-bold uppercase tracking-widest text-forest">Built for busy counters</div>
+              <h2 className="mt-2 text-3xl font-extrabold tracking-tight text-ink">
+                Simple enough for any phone. Accurate enough for an accountant.
+              </h2>
+            </div>
+            <Link href="/how-it-works" className="text-sm font-bold text-forest hover:underline">
+              See full daily workflow &rarr;
+            </Link>
+          </div>
+
+          <div className="mt-10 grid gap-6 md:grid-cols-3">
+            {ROUTINE.map((r) => (
+              <div key={r.step} className="rounded-2xl border border-stone-200 bg-paper p-6">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-forest">{r.when}</span>
+                  <span className="text-sm font-extrabold text-stone-400">{r.step}</span>
+                </div>
+                <h3 className="mt-3 text-lg font-bold text-ink">{r.title}</h3>
+                <p className="mt-2 text-sm leading-relaxed text-stone-600">{r.desc}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Plain-Language Promise Strip */}
+      <section className="mx-auto max-w-6xl px-5 py-16 sm:px-6">
+        <div className="grid gap-6 rounded-3xl bg-forest p-8 text-white sm:p-12 lg:grid-cols-12 lg:items-center">
+          <div className="lg:col-span-8">
+            <h2 className="text-2xl font-extrabold tracking-tight sm:text-3xl">
+              &ldquo;Before DukaPilot, I knew how much cash was in the drawer — now I know what I actually earned, who owes me, and what I can safely restock tomorrow.&rdquo;
+            </h2>
+            <p className="mt-3 text-sm text-emerald-100/90">
+              Start on the Free plan today or step directly into our interactive Nairobi minimart demo to explore every report, cash count check, and advisor insight.
+            </p>
+          </div>
+          <div className="flex flex-col gap-3 lg:col-span-4">
+            <button
+              type="button"
+              onClick={handleTryDemo}
+              disabled={openingDemo}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-white px-5 py-3.5 text-sm font-bold text-forest transition hover:bg-emerald-50"
+            >
+              {openingDemo ? "Opening Demo..." : "Try Live Demo Shop Now"}
+              <ArrowRight className="h-4 w-4" />
+            </button>
+            <Link
+              href="/register"
+              className="inline-flex items-center justify-center rounded-xl border border-white/30 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/10"
+            >
+              Create Your Free Shop Account
+            </Link>
+          </div>
+        </div>
+
+        {/* Highlights row */}
+        <div className="mt-12 grid gap-4 sm:grid-cols-3">
+          <div className="card flex items-start gap-3 p-5">
+            <Smartphone className="mt-0.5 h-5 w-5 shrink-0 text-forest" />
+            <div>
+              <div className="text-sm font-bold text-ink">Offline-Ready Phone App</div>
+              <p className="mt-1 text-xs text-stone-600">Record sales even when network drops. Entries sync automatically when signal returns.</p>
+            </div>
+          </div>
+          <div className="card flex items-start gap-3 p-5">
+            <ClipboardCheck className="mt-0.5 h-5 w-5 shrink-0 text-forest" />
+            <div>
+              <div className="text-sm font-bold text-ink">11 Ready-to-Share Reports</div>
+              <p className="mt-1 text-xs text-stone-600">Export clean PDF &amp; Excel statements for partners, suppliers, or your accountant in one click.</p>
+            </div>
+          </div>
+          <div className="card flex items-start gap-3 p-5">
+            <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-forest" />
+            <div>
+              <div className="text-sm font-bold text-ink">Your Shop Data Stays Yours</div>
+              <p className="mt-1 text-xs text-stone-600">Strict shop privacy, role permissions for staff, and full data export whenever you need it.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <PublicFooter />
+    </div>
+  );
+}
