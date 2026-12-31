@@ -375,3 +375,136 @@ export default function MoneyPage() {
         </div>
       </div>
 
+      {/* Add Account Modal */}
+      <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add Money Account" subtitle="Add another Cash Box, M-Pesa Till, or Bank Account.">
+        <form onSubmit={handleAddAccount} className="space-y-4">
+          <div>
+            <label className="label-text">Account Name</label>
+            <input required type="text" value={accForm.name} onChange={(e) => setAccForm({ ...accForm, name: e.target.value })} placeholder="e.g. KCB Paybill or Drawer 2" className="input-field" />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label-text">Account Type</label>
+              <select value={accForm.account_type} onChange={(e) => setAccForm({ ...accForm, account_type: e.target.value })} className="input-field">
+                <option value="cash">Cash Box</option>
+                <option value="mobile_money">M-Pesa / Mobile Money</option>
+                <option value="bank">Bank Account</option>
+              </select>
+            </div>
+            <div>
+              <label className="label-text">Starting Balance ({curr})</label>
+              <input type="number" min="0" step="0.01" value={accForm.opening_balance} onChange={(e) => setAccForm({ ...accForm, opening_balance: e.target.value })} placeholder="0" className="input-field tabular-nums" />
+            </div>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label-text">Provider (optional)</label>
+              <input type="text" value={accForm.provider_name} onChange={(e) => setAccForm({ ...accForm, provider_name: e.target.value })} placeholder="e.g. Safaricom / Equity" className="input-field" />
+            </div>
+            <div>
+              <label className="label-text">Till / Account Ref (optional)</label>
+              <input type="text" value={accForm.account_ref} onChange={(e) => setAccForm({ ...accForm, account_ref: e.target.value })} placeholder="e.g. Till 542891" className="input-field" />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setAddOpen(false)} className="btn-secondary">Cancel</button>
+            <button type="submit" className="btn-primary">Create Account</button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Cash Count Reconciliation Modal */}
+      <Modal
+        open={reconOpen}
+        onClose={() => setReconOpen(false)}
+        title="Daily Cash & M-Pesa Count Check"
+        subtitle="Compare the physical money you actually have against what your shop records expect."
+      >
+        {!activeRecon ? (
+          <form onSubmit={handleStartRecon} className="space-y-4">
+            <div>
+              <label className="label-text">Which account are you counting?</label>
+              <select
+                value={reconForm.account_id}
+                onChange={(e) => setReconForm({ ...reconForm, account_id: e.target.value })}
+                className="input-field"
+              >
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} (Expected: {formatMoney(a.balance_minor, curr)})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="label-text">Actual Amount Counted ({curr})</label>
+              <input
+                type="number"
+                step="0.01"
+                required
+                value={reconForm.counted_balance}
+                onChange={(e) => setReconForm({ ...reconForm, counted_balance: e.target.value })}
+                placeholder="Enter exact cash / M-Pesa balance"
+                className="input-field text-lg font-bold tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="label-text">Notes (optional)</label>
+              <input
+                type="text"
+                value={reconForm.notes}
+                onChange={(e) => setReconForm({ ...reconForm, notes: e.target.value })}
+                placeholder="e.g. Evening shift count"
+                className="input-field"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setReconOpen(false)} className="btn-secondary">Cancel</button>
+              <button type="submit" className="btn-primary">Check Difference</button>
+            </div>
+          </form>
+        ) : (
+          <div className="space-y-4">
+            <div className={`rounded-2xl border p-5 ${activeRecon.variance_minor === 0 ? "border-emerald-200 bg-emerald-50" : "border-amber-200 bg-amber-50"}`}>
+              <div className="text-xs font-bold uppercase tracking-wider text-stone-600">
+                {activeRecon.account_name} — Comparison Result
+              </div>
+              <div className="mt-3 grid grid-cols-3 gap-3 text-center">
+                <div className="rounded-xl bg-white p-3">
+                  <div className="text-[11px] text-stone-500">Expected</div>
+                  <div className="mt-1 text-sm font-bold tabular-nums">{formatMoney(activeRecon.expected_balance_minor, curr)}</div>
+                </div>
+                <div className="rounded-xl bg-white p-3">
+                  <div className="text-[11px] text-stone-500">Counted</div>
+                  <div className="mt-1 text-sm font-bold tabular-nums">{formatMoney(activeRecon.counted_balance_minor, curr)}</div>
+                </div>
+                <div className="rounded-xl bg-white p-3">
+                  <div className="text-[11px] text-stone-500">Difference</div>
+                  <div className={`mt-1 text-sm font-extrabold tabular-nums ${activeRecon.variance_minor === 0 ? "text-emerald-700" : "text-red-700"}`}>
+                    {activeRecon.variance_minor === 0 ? formatMoney(0, curr) : formatMoney(activeRecon.variance_minor, curr, { showPlus: true })}
+                  </div>
+                </div>
+              </div>
+              <p className="mt-3 text-xs text-stone-700">
+                {activeRecon.variance_minor === 0
+                  ? "Great news! Your physical cash matches your recorded transactions to the exact shilling."
+                  : activeRecon.variance_minor < 0
+                  ? "Your drawer has less money than expected. Check for an unrecorded expense or withdrawal, or record an official Cash Shortage adjustment."
+                  : "Your drawer has more money than expected. Check for an unrecorded cash sale, or record a Cash Overage adjustment."}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2">
+              {activeRecon.variance_minor !== 0 && (
+                <button type="button" onClick={() => handleCompleteRecon(true)} className="btn-secondary">
+                  Complete &amp; Post Cash Variance Adjustment
+                </button>
+              )}
+              <button type="button" onClick={() => handleCompleteRecon(false)} className="btn-primary">
+                <CheckCircle2 className="h-4 w-4" /> Save Cash Check
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
