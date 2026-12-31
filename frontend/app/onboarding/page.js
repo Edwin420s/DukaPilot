@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { ArrowRight, CheckCircle2, Package, Store, Wallet } from "lucide-react";
+import { ArrowRight, CheckCircle2, ChevronDown, ChevronUp, Package, Store, Wallet } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { useApp } from "@/lib/authContext";
 import { parseMajorToMinor } from "@/lib/money";
@@ -31,8 +31,11 @@ export default function OnboardingPage() {
   const [openingMpesa, setOpeningMpesa] = useState("");
   const [openingBank, setOpeningBank] = useState("");
 
-  // Step 3: Optional first product
+  // Step 3: Optional first product + optional notebook migration (customer debt & supplier bill)
   const [prod, setProd] = useState({ name: "", unit: "pcs", purchase_cost: "", selling_price: "", quantity: "10" });
+  const [showNotebookMigration, setShowNotebookMigration] = useState(false);
+  const [openingCustomer, setOpeningCustomer] = useState({ name: "", phone: "", amount: "", due_days: "14" });
+  const [openingSupplier, setOpeningSupplier] = useState({ name: "", phone: "", amount: "", due_days: "7" });
 
   async function handleStep1(e) {
     e.preventDefault();
@@ -99,6 +102,58 @@ export default function OnboardingPage() {
           },
         });
       }
+
+      // Optional Day-1 migration of an existing customer balance
+      const custAmt = parseMajorToMinor(openingCustomer.amount);
+      if (!skipProduct && openingCustomer.name.trim() && custAmt > 0) {
+        const cust = await apiRequest(`/businesses/${createdBiz.id}/customers`, {
+          method: "POST",
+          body: {
+            name: openingCustomer.name.trim(),
+            phone: openingCustomer.phone.trim(),
+            notes: "Brought forward during shop onboarding",
+          },
+        });
+        const dueDate = new Date(Date.now() + (parseInt(openingCustomer.due_days || "14", 10) || 14) * 86400000)
+          .toISOString()
+          .slice(0, 10);
+        await apiRequest(`/businesses/${createdBiz.id}/credit-sales`, {
+          method: "POST",
+          body: {
+            customer_id: cust.id,
+            amount_minor: custAmt,
+            due_date: dueDate,
+            description: "Existing customer credit brought forward",
+          },
+        });
+      }
+
+      // Optional Day-1 migration of an existing unpaid supplier bill
+      const supAmt = parseMajorToMinor(openingSupplier.amount);
+      if (!skipProduct && openingSupplier.name.trim() && supAmt > 0) {
+        const sup = await apiRequest(`/businesses/${createdBiz.id}/suppliers`, {
+          method: "POST",
+          body: {
+            name: openingSupplier.name.trim(),
+            phone: openingSupplier.phone.trim(),
+            notes: "Brought forward during shop onboarding",
+          },
+        });
+        const dueDate = new Date(Date.now() + (parseInt(openingSupplier.due_days || "7", 10) || 7) * 86400000)
+          .toISOString()
+          .slice(0, 10);
+        await apiRequest(`/businesses/${createdBiz.id}/supplier-invoices`, {
+          method: "POST",
+          body: {
+            supplier_id: sup.id,
+            invoice_number: `OPEN-${Date.now().toString().slice(-6)}`,
+            amount_minor: supAmt,
+            due_date: dueDate,
+            notes: "Existing supplier bill brought forward",
+          },
+        });
+      }
+
       await apiRequest(`/businesses/${createdBiz.id}`, {
         method: "PATCH",
         body: { onboarding_completed: true },
@@ -351,6 +406,85 @@ export default function OnboardingPage() {
                     className="input-field tabular-nums"
                   />
                 </div>
+              </div>
+
+              {/* Optional Day-1 Notebook Migration: Existing Customer Credit & Supplier Bill */}
+              <div className="rounded-2xl border border-stone-200 bg-stone-50/70 p-4">
+                <button
+                  type="button"
+                  onClick={() => setShowNotebookMigration((v) => !v)}
+                  className="flex w-full items-center justify-between text-left text-xs font-bold text-ink"
+                >
+                  <span>Migrating from a paper book? Add an existing customer debt or supplier bill (optional)</span>
+                  {showNotebookMigration ? (
+                    <ChevronUp className="h-4 w-4 text-stone-500" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 text-stone-500" />
+                  )}
+                </button>
+                {showNotebookMigration && (
+                  <div className="mt-4 space-y-4 border-t border-stone-200 pt-3">
+                    <div>
+                      <div className="text-xs font-bold text-forest">Customer Who Already Owes You</div>
+                      <div className="mt-2 grid gap-3 sm:grid-cols-3">
+                        <input
+                          type="text"
+                          value={openingCustomer.name}
+                          onChange={(e) => setOpeningCustomer({ ...openingCustomer, name: e.target.value })}
+                          placeholder="Customer name"
+                          className="input-field"
+                        />
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={openingCustomer.amount}
+                          onChange={(e) => setOpeningCustomer({ ...openingCustomer, amount: e.target.value })}
+                          placeholder={`Amount (${shop.currency})`}
+                          className="input-field tabular-nums"
+                        />
+                        <input
+                          type="number"
+                          min="1"
+                          value={openingCustomer.due_days}
+                          onChange={(e) => setOpeningCustomer({ ...openingCustomer, due_days: e.target.value })}
+                          placeholder="Due in days (14)"
+                          className="input-field tabular-nums"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-xs font-bold text-amber-800">Supplier Bill You Still Need to Pay</div>
+                      <div className="mt-2 grid gap-3 sm:grid-cols-3">
+                        <input
+                          type="text"
+                          value={openingSupplier.name}
+                          onChange={(e) => setOpeningSupplier({ ...openingSupplier, name: e.target.value })}
+                          placeholder="Supplier name"
+                          className="input-field"
+                        />
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={openingSupplier.amount}
+                          onChange={(e) => setOpeningSupplier({ ...openingSupplier, amount: e.target.value })}
+                          placeholder={`Amount (${shop.currency})`}
+                          className="input-field tabular-nums"
+                        />
+                        <input
+                          type="number"
+                          min="1"
+                          value={openingSupplier.due_days}
+                          onChange={(e) => setOpeningSupplier({ ...openingSupplier, due_days: e.target.value })}
+                          placeholder="Due in days (7)"
+                          className="input-field tabular-nums"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {error && <div className="rounded-xl bg-red-50 px-4 py-2 text-sm text-red-700">{error}</div>}
