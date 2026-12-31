@@ -273,3 +273,100 @@ export default function OnboardingPage() {
                 />
               </div>
 
+              {error && <div className="rounded-xl bg-red-50 px-4 py-2 text-sm text-red-700">{error}</div>}
+              <div className="flex justify-between gap-3 pt-2">
+                <button type="button" onClick={() => setStep(3)} className="btn-secondary">
+                  Skip for Now
+                </button>
+                <button type="submit" disabled={loading} className="btn-primary flex-1">
+                  {loading ? "Saving..." : "Save Balances & Continue"}
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
+            </form>
+          )}
+
+          {step === 3 && (
+            <form onSubmit={(e) => handleFinish(e, false)} className="space-y-4">
+              <h1 className="text-2xl font-extrabold text-ink">Add your first fast-selling product</h1>
+              <p className="text-sm text-stone-600">
+                You can add more products or import a whole Excel/CSV price list anytime from Inventory or Reports.
+              </p>
+
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div className="sm:col-span-2">
+                  <label className="label-text">Product Name</label>
+                  <input
+                    type="text"
+                    value={prod.name}
+                    onChange={(e) => setProd({ ...prod, name: e.target.value })}
+                    placeholder="e.g. Jogoo Maize Flour 2kg"
+                    className="input-field"
+                  />
+                </div>
+                <div>
+                  <label className="label-text">Unit</label>
+                  <input
+                    type="text"
+                    value={prod.unit}
+                    onChange={(e) => setProd({ ...prod, unit: e.target.value })}
+                    placeholder="pkt / kg / btl"
+                    className="input-field"
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div>
+                  <label className="label-text">Buying Cost ({shop.currency})</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={prod.purchase_cost}
+                    onChange={(e) => setProd({ ...prod, purchase_cost: e.target.value })}
+                    placeholder="145"
+                    className="input-field tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="label-text">Selling Price ({shop.currency})</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={prod.selling_price}
+                    onChange={(e) => setProd({ ...prod, selling_price: e.target.value })}
+                    placeholder="175"
+                    className="input-field tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="label-text">Current Stock</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={prod.quantity}
+                    onChange={(e) => setProd({ ...prod, quantity: e.target.value })}
+                    className="input-field tabular-nums"
+                  />
+                </div>
+              </div>
+
+              {error && <div className="rounded-xl bg-red-50 px-4 py-2 text-sm text-red-700">{error}</div>}
+              <div className="flex justify-between gap-3 pt-2">
+                <button type="button" onClick={() => handleFinish(null, true)} className="btn-secondary">
+                  Skip &amp; Open Dashboard
+                </button>
+                <button type="submit" disabled={loading} className="btn-primary flex-1">
+                  {loading ? "Finishing..." : "Finish Setup & Open My Shop"}
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
