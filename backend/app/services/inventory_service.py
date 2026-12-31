@@ -254,3 +254,61 @@ def record_standalone_stock_movement(db: Session, *, business: Business, user_id
     }
 
 
+def get_inventory_summary(db: Session, business_id: str, slow_days: int = 14) -> dict:
+    products = (
+        db.query(Product)
+        .filter(Product.business_id == business_id, Product.is_active.is_(True))
+        .order_by(Product.name.asc())
+        .all()
+    )
+    cutoff = datetime.now(timezone.utc).date() - timedelta(days=slow_days)
+    recent_sales = dict(
+        db.query(
+            StockMovement.product_id,
+            func.coalesce(func.sum(-StockMovement.quantity_delta), 0),
+        )
+        .filter(
+            StockMovement.business_id == business_id,
+            StockMovement.movement_type == "sale",
+            StockMovement.movement_date >= cutoff,
+        )
+        .group_by(StockMovement.product_id)
+        .all()
+    )
+
+    total_units = 0
+    total_cost_minor = 0
+    total_retail_minor = 0
+    low_stock = []
+    slow_moving = []
+    items = []
+
+    for p in products:
+        sold_recent = int(recent_sales.get(p.id, 0))
+        s = serialize_product(p)
+        s["units_sold_recent"] = sold_recent
+        s["is_slow_moving"] = p.quantity_on_hand > 0 and sold_recent == 0
+        items.append(s)
+
+        total_units += max(p.quantity_on_hand, 0)
+        total_cost_minor += s["stock_value_minor"]
+        total_retail_minor += s["retail_value_minor"]
+        if s["is_low_stock"]:
+            low_stock.append(s)
+        if s["is_slow_moving"]:
+            slow_moving.append(s)
+
+    return {
+        "valuation_method": "weighted_average",
+        "product_count": len(products),
+        "total_units": total_units,
+        "total_cost_value_minor": total_cost_minor,
+        "total_retail_value_minor": total_retail_minor,
+        "potential_gross_profit_minor": total_retail_minor - total_cost_minor,
+        "low_stock_count": len(low_stock),
+        "slow_moving_count": len(slow_moving),
+        "slow_moving_capital_minor": sum(x["stock_value_minor"] for x in slow_moving),
+        "low_stock_items": low_stock,
+        "slow_moving_items": slow_moving,
+        "products": items,
+    }
