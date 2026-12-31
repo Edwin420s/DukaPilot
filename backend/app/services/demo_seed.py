@@ -100,3 +100,122 @@ def ensure_demo_data(db: Session) -> dict:
     today = datetime.now(timezone.utc).date()
     start_day = today - timedelta(days=14)
 
+    cash_acc = db.query(FinancialAccount).filter_by(business_id=biz.id, code="1000").first()
+    mpesa_acc = db.query(FinancialAccount).filter_by(business_id=biz.id, code="1010").first()
+    bank_acc = db.query(FinancialAccount).filter_by(business_id=biz.id, code="1020").first()
+    mpesa_acc.account_ref = "Till 542891"
+    bank_acc.provider_name = "Equity Bank Kenya"
+    db.commit()
+
+    # 1. Opening cash & M-Pesa balances (14 days ago)
+    post_opening_balances(
+        db,
+        business=biz,
+        user_id=owner.id,
+        as_of_date=start_day,
+        balances=[
+            {"account_id": cash_acc.id, "amount_minor": 1850000},   # KES 18,500
+            {"account_id": mpesa_acc.id, "amount_minor": 3400000},  # KES 34,000
+            {"account_id": bank_acc.id, "amount_minor": 6500000},   # KES 65,000
+        ],
+    )
+
+    # 2. Seed Suppliers
+    sup_data = [
+        ("Nairobi Wholesale Distributors", "+254700441122", "orders@nwd.co.ke", "Staples & Groceries"),
+        ("Rift Valley Dairy Co-op", "+254722889900", "sales@rvdairy.co.ke", "Dairy & Beverages"),
+        ("Kilimani General Wholesalers", "+254733556677", "supply@kilimaniwh.co.ke", "Household & Personal Care"),
+    ]
+    suppliers = {}
+    for name, phone, email, cat in sup_data:
+        s = Supplier(business_id=biz.id, name=name, phone=phone, email=email, category=cat)
+        db.add(s)
+        db.flush()
+        suppliers[name] = s
+    db.commit()
+
+    # 3. Seed Customers
+    cust_data = [
+        ("Grace Wanjiku", "+254711223344", 1000000, "Apartment 4B, pays end of week"),
+        ("David Ochieng", "+254722334455", 1500000, "Local salon owner — buys milk & sugar in bulk"),
+        ("Faith Muthoni", "+254733445566", 800000, "Regular neighbour"),
+        ("Samuel Kiprop", "+254701556677", 1200000, "Restaurant next door"),
+    ]
+    customers = {}
+    for name, phone, limit, notes in cust_data:
+        c = Customer(business_id=biz.id, name=name, phone=phone, credit_limit_minor=limit, notes=notes)
+        db.add(c)
+        db.flush()
+        customers[name] = c
+    db.commit()
+
+    # 4. Seed Kenyan Retail Products (real prices in cents!)
+    prod_specs = [
+        ("Jogoo Maize Flour 2kg", "UNG-2KG", "Staples", "pkt", 14200, 18500, 52, 8),
+        ("Fresh Fry Cooking Oil 1L", "OIL-1L", "Cooking", "btl", 28500, 36000, 29, 8),  # Ends at 6 -> Low stock!
+        ("Kabras Sugar 1kg", "SUG-1KG", "Staples", "pkt", 15500, 20000, 72, 8),
+        ("Brookside Fresh Milk 500ml", "MLK-500", "Dairy", "pkt", 5500, 7500, 42, 10), # Ends at 5 -> Low stock!
+        ("Supa Loaf Bread 400g", "BRD-400", "Bakery", "loaf", 5200, 6800, 42, 6),      # Ends at 5 -> Low stock!
+        ("Menengai Bar Soap 1kg", "SOP-1KG", "Household", "bar", 17000, 22500, 48, 6),
+        ("Pishori Basmati Rice 2kg", "RIC-2KG", "Staples", "pkt", 34000, 44000, 46, 5),
+        ("Coca-Cola 500ml Soda", "SDA-500", "Beverages", "btl", 5000, 7500, 88, 10),
+        ("Premium Olive Oil 500ml", "OLV-500", "Specialty", "btl", 78000, 95000, 9, 3),  # Slow mover!
+        ("Imported Coffee Beans 500g", "COF-500", "Specialty", "tin", 92000, 115000, 6, 2),  # Slow mover!
+    ]
+    products = {}
+    for name, sku, cat, unit, cost, price, qty, thresh in prod_specs:
+        p_dict = create_product(
+            db,
+            business=biz,
+            user_id=owner.id,
+            payload=SimpleNamespace(
+                name=name,
+                sku=sku,
+                barcode=f"616{sku.replace('-', '')}",
+                category=cat,
+                unit=unit,
+                purchase_cost_minor=cost,
+                selling_price_minor=price,
+                quantity_on_hand=qty,
+                low_stock_threshold=thresh,
+            ),
+        )
+        products[name] = db.get(Product, p_dict["id"])
+
+    exp_cats = {c.name: c for c in db.query(ExpenseCategory).filter_by(business_id=biz.id).all()}
+
+    def _tx(**kwargs):
+        defaults = dict(
+            tx_type="cash_sale",
+            amount_minor=10000,
+            tx_date=today,
+            payment_method="cash",
+            account_id=cash_acc.id,
+            counter_account_id=None,
+            expense_category_id=None,
+            customer_id=None,
+            credit_sale_id=None,
+            supplier_id=None,
+            supplier_invoice_id=None,
+            product_id=None,
+            quantity=None,
+            unit_cost_minor=None,
+            due_date=None,
+            invoice_number=None,
+            mpesa_reference=None,
+            verification_status=None,
+            description="",
+            reference=None,
+            source="web",
+            client_operation_id=None,
+        )
+        defaults.update(kwargs)
+        return record_business_transaction(
+            db,
+            business=biz,
+            user_id=owner.id,
+            user_role="owner",
+            payload=SimpleNamespace(**defaults),
+            commit=True,
+        )
+
