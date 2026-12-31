@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import {
+  Activity,
   AlertTriangle,
   ArrowDownLeft,
   ArrowRight,
@@ -11,14 +12,17 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   HandCoins,
   Info,
   Lightbulb,
   Package,
   Receipt,
-  RefreshCw,
+  ShieldAlert,
   ShoppingBag,
+  Sparkles,
   Split,
+  TrendingUp,
   Truck,
   Wallet,
 } from "lucide-react";
@@ -27,6 +31,9 @@ import { useApp } from "@/lib/authContext";
 import { formatMoney } from "@/lib/money";
 import MetricCard from "@/components/ui/MetricCard";
 import StatusBadge from "@/components/ui/StatusBadge";
+import HealthScoreRing from "@/components/ui/HealthScoreRing";
+import CashTrajectoryChart from "@/components/ui/CashTrajectoryChart";
+import MoneyCompositionBar from "@/components/ui/MoneyCompositionBar";
 
 const PERIOD_OPTIONS = [
   { id: "7", label: "Last 7 Days", days: 7 },
@@ -38,10 +45,13 @@ export default function DashboardPage() {
   const { activeBusiness, activeBusinessId, openQuickRecord, refreshTick, t, lang } = useApp();
   const [periodDays, setPeriodDays] = useState("30");
   const [overview, setOverview] = useState(null);
+  const [story, setStory] = useState(null);
   const [recs, setRecs] = useState([]);
   const [recentTxs, setRecentTxs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showAwcDetails, setShowAwcDetails] = useState(false);
+  const [showHealthPillars, setShowHealthPillars] = useState(false);
+  const [simSpendKes, setSimSpendKes] = useState(0);
 
   useEffect(() => {
     if (!activeBusinessId) return;
@@ -53,15 +63,18 @@ export default function DashboardPage() {
         const end = new Date();
         const start = new Date(Date.now() - (parseInt(periodDays, 10) - 1) * 86400000);
         const qs = `?period_start=${start.toISOString().slice(0, 10)}&period_end=${end.toISOString().slice(0, 10)}`;
-        const [ov, insights, txResp] = await Promise.all([
+        const [ov, st, insights, txResp] = await Promise.all([
           apiRequest(`/businesses/${activeBusinessId}/overview${qs}`),
+          apiRequest(`/businesses/${activeBusinessId}/intelligence/story?language=${lang}&horizon_days=14`).catch(() => null),
           apiRequest(`/businesses/${activeBusinessId}/insights`),
           apiRequest(`/businesses/${activeBusinessId}/transactions?limit=8`),
         ]);
         if (!alive) return;
         setOverview(ov);
+        setStory(st);
         setRecs(insights || []);
         setRecentTxs(txResp?.items || []);
+        setSimSpendKes(0);
       } catch {
         // gracefully keep previous state if offline
       } finally {
@@ -70,7 +83,7 @@ export default function DashboardPage() {
     }
     load();
     return () => { alive = false; };
-  }, [activeBusinessId, periodDays, refreshTick]);
+  }, [activeBusinessId, periodDays, refreshTick, lang]);
 
   if (!activeBusiness) {
     return (
@@ -90,6 +103,20 @@ export default function DashboardPage() {
   const comp = overview?.data_completeness;
   const todayStats = overview?.today;
 
+  const health = story?.health;
+  const narrative = story?.story;
+  const forecast = story?.cash_forecast;
+  const moneyComp = story?.money_composition;
+  const urgentStockouts = story?.product_intelligence?.urgent_stockouts || [];
+  const anomalies = story?.anomalies || [];
+  const customerScores = story?.customer_scores || [];
+
+  // Instant inline restock check math derived directly from real AWC & cash
+  const maxSimKes = wc ? Math.max(5000, Math.round(Math.max(wc.available_cash_minor, wc.safe_to_spend_on_stock_minor, 500000) / 100)) : 50000;
+  const simSpendMinor = simSpendKes * 100;
+  const remainingSafeAfterOrder = wc ? wc.safe_to_spend_on_stock_minor - simSpendMinor : 0;
+  const remainingCashAfterOrder = wc ? wc.available_cash_minor - simSpendMinor : 0;
+
   return (
     <div className="space-y-6">
       {/* Header + Period Selector */}
@@ -103,14 +130,14 @@ export default function DashboardPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <div className="inline-flex rounded-xl border border-stone-200 bg-white p-1">
+          <div className="inline-flex rounded-xl border border-stone-200/80 bg-white p-1 shadow-sm">
             {PERIOD_OPTIONS.map((opt) => (
               <button
                 key={opt.id}
                 type="button"
                 onClick={() => setPeriodDays(opt.id)}
                 className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                  periodDays === opt.id ? "bg-forest text-white" : "text-stone-600 hover:text-ink"
+                  periodDays === opt.id ? "bg-forest text-white shadow-sm" : "text-stone-600 hover:text-ink"
                 }`}
               >
                 {opt.label}
@@ -120,9 +147,9 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* Data Completeness Banner (honest transparency — never implies unreconciled data is complete) */}
+      {/* Data Completeness Banner */}
       {comp && comp.warnings?.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-950">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200/90 bg-amber-50/80 px-4 py-3 text-xs text-amber-950">
           <div className="flex items-start gap-2.5">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
             <div>
@@ -138,11 +165,11 @@ export default function DashboardPage() {
 
       {/* Quick Everyday Shopkeeper Actions */}
       {activeBusiness.role !== "viewer" && (
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <button
             type="button"
             onClick={() => openQuickRecord("cash_sale")}
-            className="card flex items-center gap-3 p-3.5 text-left transition hover:border-forest"
+            className="card-interactive flex items-center gap-3 p-3.5 text-left"
           >
             <span className="rounded-xl bg-forest-soft p-2.5 text-forest">
               <ShoppingBag className="h-4 w-4" />
@@ -156,7 +183,7 @@ export default function DashboardPage() {
           <button
             type="button"
             onClick={() => openQuickRecord("expense")}
-            className="card flex items-center gap-3 p-3.5 text-left transition hover:border-forest"
+            className="card-interactive flex items-center gap-3 p-3.5 text-left"
           >
             <span className="rounded-xl bg-amber-50 p-2.5 text-amber-800">
               <Receipt className="h-4 w-4" />
@@ -170,7 +197,7 @@ export default function DashboardPage() {
           <button
             type="button"
             onClick={() => openQuickRecord("customer_payment")}
-            className="card flex items-center gap-3 p-3.5 text-left transition hover:border-forest"
+            className="card-interactive flex items-center gap-3 p-3.5 text-left"
           >
             <span className="rounded-xl bg-sky-50 p-2.5 text-sky-700">
               <HandCoins className="h-4 w-4" />
@@ -184,7 +211,7 @@ export default function DashboardPage() {
           <button
             type="button"
             onClick={() => openQuickRecord("owner_withdrawal")}
-            className="card flex items-center gap-3 p-3.5 text-left transition hover:border-forest"
+            className="card-interactive flex items-center gap-3 p-3.5 text-left"
           >
             <span className="rounded-xl bg-stone-100 p-2.5 text-stone-700">
               <Split className="h-4 w-4" />
@@ -205,9 +232,84 @@ export default function DashboardPage() {
         </div>
       ) : overview && (
         <>
-          {/* HERO: Safe to Spend on New Stock + Transparent Working Capital Breakdown */}
+          {/* SECTION 1: TODAY'S SHOP STORY + FINANCIAL HEALTH RING */}
+          {health && narrative && (
+            <div className="card overflow-hidden p-5 sm:p-6">
+              <div className="flex flex-col gap-5 lg:flex-row lg:items-center">
+                <div className="flex items-center gap-4">
+                  <HealthScoreRing score={health.score} rating={health.rating} size={96} strokeWidth={8} />
+                  <div className="lg:hidden">
+                    <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-forest">
+                      <Sparkles className="h-3.5 w-3.5" />
+                      {lang === "sw" ? "Hadithi ya Duka Leo" : "Your Shop's Story Today"}
+                    </div>
+                    <p className="mt-1 text-sm font-bold leading-snug text-ink">{narrative.headline}</p>
+                  </div>
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <div className="hidden items-center justify-between gap-2 lg:flex">
+                    <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-forest">
+                      <Sparkles className="h-3.5 w-3.5" />
+                      {lang === "sw" ? "Hadithi ya Duka Leo" : "Your Shop's Story Today"}
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setShowHealthPillars((v) => !v)}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-stone-500 hover:text-ink"
+                      >
+                        {showHealthPillars ? "Hide score details" : "Why this score?"}
+                        {showHealthPillars ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                      </button>
+                      <Link href="/app/analytics" className="text-xs font-bold text-forest hover:underline">
+                        Open Intelligence Studio &rarr;
+                      </Link>
+                    </div>
+                  </div>
+                  <p className="mt-1 hidden text-base font-bold leading-snug text-ink lg:block">
+                    {narrative.headline}
+                  </p>
+
+                  {/* 3 Concise Story Chapters */}
+                  <div className="mt-3.5 grid gap-3 sm:grid-cols-3">
+                    {(narrative.chapters || []).map((ch) => (
+                      <div key={ch.tag} className="rounded-2xl border border-stone-200/70 bg-paper/75 p-3.5">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-forest">{ch.tag}</div>
+                        <div className="mt-1 text-xs font-bold leading-snug text-ink">{ch.title}</div>
+                        <p className="mt-1 text-[11px] leading-relaxed text-stone-600">{ch.body}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Expandable 5-Pillar Financial Health Breakdown */}
+              {showHealthPillars && (
+                <div className="mt-5 grid gap-3 border-t border-stone-200/80 pt-4 sm:grid-cols-5">
+                  {health.pillars.map((p) => (
+                    <div key={p.key} className="rounded-xl bg-paper p-3">
+                      <div className="flex items-center justify-between text-xs font-bold text-ink">
+                        <span>{p.label}</span>
+                        <span className="tabular-nums text-forest">{p.score}/{p.max}</span>
+                      </div>
+                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
+                        <div
+                          className="h-full rounded-full bg-forest transition-all duration-500"
+                          style={{ width: `${p.pct}%` }}
+                        />
+                      </div>
+                      <p className="mt-1.5 text-[11px] leading-snug text-stone-500">{p.note}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* SECTION 2: SAFE TO SPEND HERO + INLINE RESTOCK CHECK + TODAY'S PULSE */}
           <div className="grid gap-5 lg:grid-cols-12">
-            <div className="rounded-3xl bg-forest p-6 text-white shadow-soft lg:col-span-7">
+            <div className="hero-emerald rounded-3xl p-6 text-white shadow-soft lg:col-span-7">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold uppercase tracking-wider text-emerald-200">
                   Estimated {t("dashboard.safeToSpend")}
@@ -220,7 +322,7 @@ export default function DashboardPage() {
                     href="/app/analytics"
                     className="rounded-full bg-white/15 px-3 py-1 text-[11px] font-semibold text-white hover:bg-white/25"
                   >
-                    Adjust Reserve Rules &rarr;
+                    Reserve Rules &rarr;
                   </Link>
                 </div>
               </div>
@@ -234,20 +336,20 @@ export default function DashboardPage() {
 
               {/* Plain-language Working Capital Formula Breakdown */}
               <div className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                <div className="rounded-2xl bg-white/10 p-3">
+                <div className="rounded-2xl bg-white/10 p-3 backdrop-blur-sm">
                   <div className="text-[11px] text-emerald-100">Actual Cash &amp; M-Pesa</div>
                   <div className="mt-1 text-sm font-bold tabular-nums">{formatMoney(wc.available_cash_minor, curr)}</div>
                 </div>
-                <div className="rounded-2xl bg-white/10 p-3">
+                <div className="rounded-2xl bg-white/10 p-3 backdrop-blur-sm">
                   <div className="text-[11px] text-emerald-100">+ Eligible Credit ({wc.policy.receivable_eligibility_pct}%)</div>
                   <div className="mt-1 text-sm font-bold tabular-nums">{formatMoney(wc.eligible_receivables_minor, curr)}</div>
                   {(wc.overdue_receivables_minor || 0) > 0 && (
                     <div className="mt-0.5 text-[10px] text-amber-200">
-                      {formatMoney(wc.overdue_receivables_minor, curr)} overdue/disputed excluded (0%)
+                      {formatMoney(wc.overdue_receivables_minor, curr)} overdue/disputed (0%)
                     </div>
                   )}
                 </div>
-                <div className="rounded-2xl bg-white/10 p-3">
+                <div className="rounded-2xl bg-white/10 p-3 backdrop-blur-sm">
                   <div className="text-[11px] text-emerald-100">&minus; Bills Due ({wc.policy.payable_window_days}d)</div>
                   <div className="mt-1 text-sm font-bold tabular-nums text-amber-200">
                     {formatMoney(wc.immediate_obligations_minor, curr)}
@@ -256,7 +358,7 @@ export default function DashboardPage() {
                     {(wc.included_obligations || []).length} bill{(wc.included_obligations || []).length === 1 ? "" : "s"} included
                   </div>
                 </div>
-                <div className="rounded-2xl bg-white/10 p-3">
+                <div className="rounded-2xl bg-white/10 p-3 backdrop-blur-sm">
                   <div className="text-[11px] text-emerald-100">&minus; Safety Reserve</div>
                   <div className="mt-1 text-sm font-bold tabular-nums text-amber-200">
                     {formatMoney(wc.protected_reserves_minor, curr)}
@@ -265,6 +367,43 @@ export default function DashboardPage() {
                     {wc.policy.protected_reserve_pct}% buffer{wc.fixed_reserve_minor > 0 ? ` + ${formatMoney(wc.fixed_reserve_minor, curr)}` : ""}
                   </div>
                 </div>
+              </div>
+
+              {/* Quick Inline What-If Stock Order Check */}
+              <div className="mt-4 rounded-2xl border border-white/15 bg-black/15 px-4 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-emerald-100">
+                    Quick Check: What if I order{" "}
+                    <strong className="text-white tabular-nums">{formatMoney(simSpendMinor, curr)}</strong> in stock today?
+                  </span>
+                  {simSpendMinor > 0 && (
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                        remainingSafeAfterOrder >= 0
+                          ? "bg-emerald-400/25 text-emerald-100"
+                          : remainingCashAfterOrder >= 0
+                          ? "bg-amber-400/25 text-amber-100"
+                          : "bg-red-500/35 text-red-100"
+                      }`}
+                    >
+                      {remainingSafeAfterOrder >= 0
+                        ? `Safe · ${formatMoney(remainingSafeAfterOrder, curr)} buffer left`
+                        : remainingCashAfterOrder >= 0
+                        ? `Tight · dips into bills/reserve by ${formatMoney(Math.abs(remainingSafeAfterOrder), curr)}`
+                        : `Not enough cash · short by ${formatMoney(Math.abs(remainingCashAfterOrder), curr)}`}
+                    </span>
+                  )}
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={maxSimKes}
+                  step={500}
+                  value={simSpendKes}
+                  onChange={(e) => setSimSpendKes(Number(e.target.value))}
+                  aria-label="Test planned stock order amount"
+                  className="range-slider mt-2 w-full"
+                />
               </div>
 
               {/* Expandable Itemized Calculation & Included Supplier Bills */}
@@ -283,8 +422,16 @@ export default function DashboardPage() {
                     <div>
                       <div className="font-bold text-emerald-200">1. Customer Credit Breakdown</div>
                       <div className="mt-1 grid gap-1 sm:grid-cols-2">
-                        <div>Non-overdue credit: <strong className="tabular-nums">{formatMoney(wc.current_receivables_minor, curr)}</strong> &times; {wc.policy.receivable_eligibility_pct}% = <strong className="tabular-nums">{formatMoney(wc.eligible_receivables_minor, curr)}</strong></div>
-                        <div>Overdue ({formatMoney(wc.overdue_only_receivables_minor || 0, curr)}) &amp; Disputed ({formatMoney(wc.disputed_receivables_minor || 0, curr)}): <strong>0% counted</strong></div>
+                        <div>
+                          Non-overdue credit:{" "}
+                          <strong className="tabular-nums">{formatMoney(wc.current_receivables_minor, curr)}</strong>{" "}
+                          &times; {wc.policy.receivable_eligibility_pct}% ={" "}
+                          <strong className="tabular-nums">{formatMoney(wc.eligible_receivables_minor, curr)}</strong>
+                        </div>
+                        <div>
+                          Overdue ({formatMoney(wc.overdue_only_receivables_minor || 0, curr)}) &amp; Disputed (
+                          {formatMoney(wc.disputed_receivables_minor || 0, curr)}): <strong>0% counted</strong>
+                        </div>
                       </div>
                     </div>
 
@@ -293,11 +440,16 @@ export default function DashboardPage() {
                         2. Supplier Bills Deducted (Due within {wc.policy.payable_window_days} days or already overdue)
                       </div>
                       {(wc.included_obligations || []).length === 0 ? (
-                        <p className="mt-1 text-emerald-100/80">No supplier bills due within the next {wc.policy.payable_window_days} days.</p>
+                        <p className="mt-1 text-emerald-100/80">
+                          No supplier bills due within the next {wc.policy.payable_window_days} days.
+                        </p>
                       ) : (
                         <ul className="mt-1.5 space-y-1">
                           {wc.included_obligations.map((bill) => (
-                            <li key={bill.invoice_id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/10 px-2.5 py-1.5">
+                            <li
+                              key={bill.invoice_id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/10 px-2.5 py-1.5"
+                            >
                               <span>
                                 <strong>{bill.supplier_name}</strong> ({bill.invoice_number}) · Due {bill.due_date}
                                 {bill.is_overdue && (
@@ -315,7 +467,8 @@ export default function DashboardPage() {
                       )}
                       {(wc.later_obligations_minor || 0) > 0 && (
                         <p className="mt-1.5 text-[11px] text-emerald-100/80">
-                          Additional {wc.later_obligations_count} bill(s) totaling {formatMoney(wc.later_obligations_minor, curr)} are due after {wc.policy.payable_window_days} days and not deducted yet.
+                          Additional {wc.later_obligations_count} bill(s) totaling{" "}
+                          {formatMoney(wc.later_obligations_minor, curr)} are due after {wc.policy.payable_window_days} days and not deducted yet.
                         </p>
                       )}
                     </div>
@@ -324,14 +477,14 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            {/* Today's Cash Movement Snapshot */}
+            {/* Today's Cash Movement + Money Composition Visual */}
             <div className="card flex flex-col justify-between p-6 lg:col-span-5">
               <div>
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold uppercase tracking-wider text-stone-500">
                     Today&apos;s Pulse ({todayStats.date})
                   </span>
-                  <span className="text-xs font-semibold text-stone-500">
+                  <span className="rounded-full bg-paper px-2.5 py-0.5 text-[11px] font-semibold text-stone-600">
                     {todayStats.transactions_count} recorded
                   </span>
                 </div>
@@ -364,18 +517,189 @@ export default function DashboardPage() {
                     </span>
                   </div>
                 </div>
+
+                <div className="mt-4 flex items-center justify-between border-t border-stone-200/80 pt-3">
+                  <span className="text-xs font-semibold text-stone-500">Today&apos;s Net Cash Change</span>
+                  <span className="text-lg font-extrabold text-ink tabular-nums">
+                    {formatMoney(todayStats.net_cash_movement_minor, curr, { showPlus: true })}
+                  </span>
+                </div>
               </div>
 
-              <div className="mt-5 flex items-center justify-between border-t border-stone-200 pt-3.5">
-                <span className="text-xs font-semibold text-stone-500">Today&apos;s Net Cash Change</span>
-                <span className="text-lg font-extrabold text-ink tabular-nums">
-                  {formatMoney(todayStats.net_cash_movement_minor, curr, { showPlus: true })}
-                </span>
-              </div>
+              {moneyComp && (
+                <div className="mt-5 border-t border-stone-200/80 pt-4">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-xs font-bold text-ink">Where Money Went (30 Days)</span>
+                    <Link href="/app/expenses" className="text-[11px] font-bold text-forest hover:underline">
+                      Details &rarr;
+                    </Link>
+                  </div>
+                  <MoneyCompositionBar slices={moneyComp.slices} currency={curr} compact />
+                </div>
+              )}
             </div>
           </div>
 
-          {/* 4 Key Financial Cards */}
+          {/* SECTION 3: VISUAL DATA ANALYTICS ROW — 14-DAY ML FORECAST + SMART SIGNALS */}
+          {forecast && (
+            <div className="grid gap-5 lg:grid-cols-12">
+              <div className="card p-5 sm:p-6 lg:col-span-7">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <TrendingUp className="h-4 w-4 text-forest" />
+                      <h2 className="text-base font-bold text-ink">14-Day Cash Trajectory &amp; Forecast</h2>
+                    </div>
+                    <p className="mt-0.5 text-xs text-stone-500">{forecast.headline}</p>
+                  </div>
+                  <Link
+                    href="/app/analytics"
+                    className="rounded-lg bg-forest-soft px-3 py-1.5 text-xs font-bold text-forest hover:bg-emerald-100/80"
+                  >
+                    Simulate Scenarios &rarr;
+                  </Link>
+                </div>
+
+                <div className="mt-4">
+                  <CashTrajectoryChart
+                    history={forecast.history}
+                    forecast={forecast.forecast}
+                    reserveFloorMinor={forecast.reserve_floor_minor}
+                    currency={curr}
+                    height={235}
+                  />
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-3 text-[11px] text-stone-500">
+                  <div className="flex flex-wrap items-center gap-4">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-0.5 w-4 bg-forest" /> Actual Cash
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-0.5 w-4 border-t-2 border-dashed border-emerald-600" /> Projected (80% band)
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-0.5 w-4 border-t-2 border-dashed border-amber-600" /> Safety Reserve
+                    </span>
+                  </div>
+                  <span className="tabular-nums font-semibold text-ink">
+                    Low point: {formatMoney(forecast.lowest_projected_cash_minor, curr)} ({forecast.lowest_cash_date})
+                  </span>
+                </div>
+              </div>
+
+              {/* Smart ML Signals Panel: Stockout Countdowns, Anomalies & Credit Scores */}
+              <div className="card flex flex-col justify-between p-5 sm:p-6 lg:col-span-5">
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Activity className="h-4 w-4 text-forest" />
+                      <h2 className="text-base font-bold text-ink">Smart Shop Signals</h2>
+                    </div>
+                    <Link href="/app/analytics" className="text-xs font-bold text-forest hover:underline">
+                      All Insights &rarr;
+                    </Link>
+                  </div>
+
+                  {/* Predicted Stockouts */}
+                  <div>
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-stone-500">
+                      <Clock className="h-3.5 w-3.5 text-amber-600" /> Predicted Stockouts (By Sales Pace)
+                    </div>
+                    {urgentStockouts.length === 0 ? (
+                      <div className="mt-2 rounded-xl bg-emerald-50/70 px-3 py-2.5 text-xs text-emerald-900">
+                        No fast-selling products are projected to run out in the next 7 days.
+                      </div>
+                    ) : (
+                      <div className="mt-2 space-y-2">
+                        {urgentStockouts.slice(0, 3).map((item) => (
+                          <div
+                            key={item.product_id}
+                            className="flex items-center justify-between gap-2 rounded-xl border border-stone-200/80 bg-paper px-3 py-2 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate font-bold text-ink">{item.name}</div>
+                              <div className="text-[11px] text-stone-500">
+                                {item.quantity_on_hand} {item.unit} left · ~{item.daily_velocity}/day · Reorder {item.recommended_reorder_qty}
+                              </div>
+                            </div>
+                            <span className="shrink-0 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900 tabular-nums">
+                              ~{item.predicted_days_until_stockout}d left
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Automated Anomaly Checks */}
+                  <div>
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-stone-500">
+                      <ShieldAlert className="h-3.5 w-3.5 text-forest" /> Pattern &amp; Leak Watch
+                    </div>
+                    {anomalies.length === 0 ? (
+                      <div className="mt-2 rounded-xl bg-paper px-3 py-2.5 text-xs text-stone-600">
+                        Spending, sales rhythm, and cash counts are tracking cleanly within your normal range.
+                      </div>
+                    ) : (
+                      <div className="mt-2 space-y-2">
+                        {anomalies.slice(0, 2).map((a) => (
+                          <div
+                            key={a.code}
+                            className={`rounded-xl border px-3 py-2.5 text-xs ${
+                              a.severity === "alert"
+                                ? "border-red-200 bg-red-50/70 text-red-950"
+                                : a.severity === "watch"
+                                ? "border-amber-200 bg-amber-50/70 text-amber-950"
+                                : "border-emerald-200 bg-emerald-50/70 text-emerald-950"
+                            }`}
+                          >
+                            <div className="font-bold">{a.title}</div>
+                            <div className="mt-0.5 text-[11px] opacity-90">{a.explanation}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Top Credit Score Watch */}
+                  {customerScores.length > 0 && (
+                    <div>
+                      <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-stone-500">
+                        <span>Credit Reliability Watch</span>
+                        <Link href="/app/customers" className="font-semibold normal-case text-forest hover:underline">
+                          Open Credit Book
+                        </Link>
+                      </div>
+                      <div className="mt-2 space-y-1.5">
+                        {customerScores.slice(0, 2).map((c) => (
+                          <div key={c.customer_id} className="flex items-center justify-between rounded-xl bg-paper px-3 py-2 text-xs">
+                            <div className="min-w-0">
+                              <div className="truncate font-bold text-ink">{c.customer_name}</div>
+                              <div className="truncate text-[11px] text-stone-500">{c.summary}</div>
+                            </div>
+                            <span
+                              className={`ml-2 shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold tabular-nums ${
+                                c.tier === "reliable"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : c.tier === "watch"
+                                  ? "bg-amber-100 text-amber-900"
+                                  : "bg-red-100 text-red-800"
+                              }`}
+                            >
+                              {c.score}/100
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* SECTION 4: ALL 4 KEY FINANCIAL FIGURES (Nothing Removed) */}
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <MetricCard
               title={t("dashboard.cashAvailable")}
@@ -410,7 +734,7 @@ export default function DashboardPage() {
             />
           </div>
 
-          {/* Payment Accounts + Profit vs Personal Separation */}
+          {/* SECTION 5: PAYMENT ACCOUNTS + PROFIT VS PERSONAL DRAWINGS */}
           <div className="grid gap-5 lg:grid-cols-12">
             <div className="card p-5 lg:col-span-6">
               <div className="flex items-center justify-between">
@@ -423,7 +747,7 @@ export default function DashboardPage() {
                 {fin.payment_accounts.map((acc) => (
                   <div
                     key={acc.account_id}
-                    className="flex items-center justify-between rounded-xl border border-stone-200/80 bg-paper px-4 py-3"
+                    className="flex items-center justify-between rounded-xl border border-stone-200/75 bg-paper px-4 py-3"
                   >
                     <div>
                       <div className="text-sm font-bold text-ink">{acc.name}</div>
@@ -494,7 +818,7 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          {/* Prioritized Next Actions + Recent Activity */}
+          {/* SECTION 6: PRIORITIZED ACTIONS + RECENT ACTIVITY */}
           <div className="grid gap-5 lg:grid-cols-12">
             <div className="card p-5 lg:col-span-6">
               <div className="flex items-center justify-between">
@@ -513,7 +837,7 @@ export default function DashboardPage() {
                   </p>
                 ) : (
                   recs.slice(0, 4).map((r) => (
-                    <div key={r.id} className="rounded-xl border border-stone-200 bg-paper p-4">
+                    <div key={r.id} className="rounded-xl border border-stone-200/80 bg-paper p-4">
                       <div className="flex items-start justify-between gap-2">
                         <div className="text-sm font-bold text-ink">{r.title}</div>
                         <StatusBadge status={r.priority} />
@@ -554,7 +878,7 @@ export default function DashboardPage() {
                             {tx.mpesa_reference && <StatusBadge status={tx.verification_status} />}
                           </div>
                         </div>
-                        <div className="text-right shrink-0">
+                        <div className="shrink-0 text-right">
                           <div
                             className={`text-sm font-bold tabular-nums ${
                               tx.status === "reversed"
