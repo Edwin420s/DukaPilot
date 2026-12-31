@@ -209,11 +209,36 @@ def test_offline_sync_csv_import_mpesa_webhook_and_critical_12_step_acceptance(c
     assert s2.json()["duplicate_count"] == 1
     assert s2.json()["confirmed_count"] == 0
 
-    # Bonus: Subscription plan upgrade & billing invoice
-    bill = client.post(f"/api/v1/businesses/{bid}/billing/plan", headers=headers, json={"plan_code": "growth", "payment_method": "mpesa"})
+    # Bonus: Subscription plan upgrade creates unpaid invoice until verified billing payment callback arrives!
+    bill = client.post(
+        f"/api/v1/businesses/{bid}/billing/plan",
+        headers=headers,
+        json={"plan_code": "growth", "payment_method": "mpesa"},
+    )
     assert bill.status_code == 200
-    assert bill.json()["subscription"]["plan_code"] == "growth"
-    assert len(bill.json()["invoices"]) == 1
+    assert bill.json()["subscription"]["plan_code"] == "free"
+    assert bill.json()["checkout"]["payment_required"] is True
+    inv = bill.json()["invoices"][0]
+    assert inv["status"] == "awaiting_payment"
+    assert inv["paid_at"] is None
+
+    # Signed billing webhook settles invoice and activates Growth plan
+    bwh_payload = {
+        "invoice_number": inv["invoice_number"],
+        "amount_minor": inv["amount_minor"],
+        "payment_reference": "SJR99BILL01",
+        "status": "paid",
+    }
+    bwh_bytes = json.dumps(bwh_payload).encode("utf-8")
+    bwh_sig = hmac.new(settings.billing_webhook_secret.encode("utf-8"), bwh_bytes, hashlib.sha256).hexdigest()
+    bwh = client.post(
+        "/api/v1/billing/webhook",
+        content=bwh_bytes,
+        headers={"Content-Type": "application/json", "X-Billing-Signature": bwh_sig},
+    )
+    assert bwh.status_code == 200
+    assert bwh.json()["subscription_plan"] == "growth"
+    assert bwh.json()["invoice"]["status"] == "paid"
 
     # Bonus: Demo login (Owner & Platform Admin) works out of the box!
     demo = client.post("/api/v1/auth/demo-login")
@@ -267,16 +292,35 @@ def test_live_demo_snapshot_mpesa_adapter_plans_and_demo_reset(client):
     snap2 = client.get("/api/v1/public/demo-snapshot").json()
     assert snap2["today_received_minor"] == baseline_today + 150000
 
-    # 4. Verify an unverified M-Pesa transaction via adapter -> upgrades to provider_verified
+    # 4. Without live Daraja credentials, verify endpoint refuses cleanly (503) and NEVER fakes provider_verified;
+    #    only a signed M-Pesa webhook matching business, receipt, and exact amount upgrades to provider_verified!
     mpesa_rows = client.get(f"/api/v1/businesses/{demo_bid}/mpesa/transactions", headers=demo_headers).json()
     unverified = [m for m in mpesa_rows if m["verification_status"] != "provider_verified"]
     assert len(unverified) >= 1
+    target_mp = unverified[0]
     ver = client.post(
-        f"/api/v1/businesses/{demo_bid}/mpesa/transactions/{unverified[0]['id']}/verify",
+        f"/api/v1/businesses/{demo_bid}/mpesa/transactions/{target_mp['id']}/verify",
         headers=demo_headers,
     )
-    assert ver.status_code == 200
-    assert ver.json()["verification_status"] == "provider_verified"
+    assert ver.status_code == 503
+
+    cb_payload = {
+        "business_id": demo_bid,
+        "mpesa_receipt": target_mp["mpesa_receipt"],
+        "phone_number": "+254712340011",
+        "payer_name": "Verified Customer",
+        "amount_minor": target_mp["amount_minor"],
+        "tx_type": "c2b_till",
+    }
+    cb_bytes = json.dumps(cb_payload).encode("utf-8")
+    cb_sig = hmac.new(settings.mpesa_webhook_secret.encode("utf-8"), cb_bytes, hashlib.sha256).hexdigest()
+    cb_res = client.post(
+        "/api/v1/mpesa/webhook",
+        content=cb_bytes,
+        headers={"Content-Type": "application/json", "X-Mpesa-Signature": cb_sig},
+    )
+    assert cb_res.status_code == 200
+    assert cb_res.json()["verification_status"] == "provider_verified"
 
     # 5. Non-demo regular user CANNOT reset demo shop
     _, reg_headers = register_and_login(client, "regular.owner@dukapilot.co.ke")
