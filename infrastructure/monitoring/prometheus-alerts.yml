@@ -1,0 +1,26 @@
+groups:
+  - name: dukapilot_operational_alerts
+    rules:
+      - alert: DukaPilotApiDown
+        expr: up{job="dukapilot-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "DukaPilot API health check is failing"
+
+      - alert: DukaPilotHighLatency
+        expr: histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m])) > 1.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "DukaPilot API p95 response latency above 1.5s"
+
+      - alert: DukaPilotOutboxBacklog
+        expr: dukapilot_outbox_pending_count > 500
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Transactional outbox backlog growing — verify Celery worker health"
