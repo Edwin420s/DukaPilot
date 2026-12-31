@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 from sqlalchemy.orm import Session
 
-from app.core.database import get_system_session
+from app.core.database import set_tenant_context
 from app.core.security import hash_password
 from app.models.entities import (
     AuditEvent,
@@ -32,8 +32,7 @@ DEMO_ADMIN_PASSWORD = "DukaPilotAdmin2027!"
 
 def ensure_demo_data(db: Session) -> dict:
     """Idempotently seeds a realistic, clearly labelled Kenyan minimart demo shop & platform admin."""
-    with get_system_session(db) as sys_db:
-        return _ensure_demo_data_inner(sys_db)
+    return _ensure_demo_data_inner(db)
 
 
 def _ensure_demo_data_inner(db: Session) -> dict:
@@ -462,9 +461,8 @@ def _ensure_demo_data_inner(db: Session) -> dict:
 
 
 def reset_demo_data(db: Session) -> dict:
-    """Safely resets ONLY the clearly labelled demo business (is_demo=True) to a clean initial state."""
-    with get_system_session(db) as sys_db:
-        return _reset_demo_data_inner(sys_db)
+    """Safely resets ONLY the clearly labelled demo business (is_demo=True) under strict tenant context."""
+    return _reset_demo_data_inner(db)
 
 
 def _reset_demo_data_inner(db: Session) -> dict:
@@ -496,6 +494,7 @@ def _reset_demo_data_inner(db: Session) -> dict:
     demo_businesses = db.query(Business).filter_by(is_demo=True).all()
     for biz in demo_businesses:
         bid = biz.id
+        set_tenant_context(db, bid)
         # Delete child rows in FK-safe dependency order
         db.query(Attachment).filter_by(business_id=bid).delete()
         db.query(MpesaTransaction).filter_by(business_id=bid).delete()

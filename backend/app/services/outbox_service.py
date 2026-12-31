@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import httpx
 from sqlalchemy.orm import Session
 
-from app.core.database import get_system_session, set_tenant_context
+from app.core.database import set_tenant_context
 from app.core.logging import logger
 from app.models.entities import Business, OutboxEvent
 from app.services.intelligence_service import refresh_and_list_recommendations
@@ -113,49 +113,48 @@ def process_pending_outbox(
     smtp_factory=None,
 ) -> dict:
     """Dispatches pending outbox events with real delivery handlers, retry limits, and dead-lettering."""
-    with get_system_session(db) as sys_db:
-        events = (
-            sys_db.query(OutboxEvent)
-            .filter_by(status="pending")
-            .order_by(OutboxEvent.created_at.asc())
-            .limit(limit)
-            .all()
-        )
+    events = (
+        db.query(OutboxEvent)
+        .filter_by(status="pending")
+        .order_by(OutboxEvent.created_at.asc())
+        .limit(limit)
+        .all()
+    )
 
-        counts = {"processed": 0, "retried": 0, "awaiting_provider": 0, "dead_letter": 0}
-        now = datetime.now(timezone.utc)
+    counts = {"processed": 0, "retried": 0, "awaiting_provider": 0, "dead_letter": 0}
+    now = datetime.now(timezone.utc)
 
-        for ev in events:
-            ev.attempts += 1
-            try:
-                outcome, detail = _dispatch_single_event(
-                    sys_db,
-                    ev,
-                    http_client=http_client,
-                    smtp_factory=smtp_factory,
-                )
-            except Exception as exc:
-                logger.exception("outbox_event_dispatch_error event_id=%s error=%s", ev.id, exc)
-                outcome, detail = "retry", str(exc)
+    for ev in events:
+        ev.attempts += 1
+        try:
+            outcome, detail = _dispatch_single_event(
+                db,
+                ev,
+                http_client=http_client,
+                smtp_factory=smtp_factory,
+            )
+        except Exception as exc:
+            logger.exception("outbox_event_dispatch_error event_id=%s error=%s", ev.id, exc)
+            outcome, detail = "retry", str(exc)
 
-            if outcome == "processed":
-                ev.status = "processed"
-                ev.last_error = ""
-                ev.processed_at = now
-                counts["processed"] += 1
-            elif outcome == "awaiting_provider":
-                ev.status = "awaiting_provider"
-                ev.last_error = detail[:500]
-                counts["awaiting_provider"] += 1
-            elif outcome == "dead_letter" or ev.attempts >= max_attempts:
-                ev.status = "dead_letter"
-                ev.last_error = detail[:500]
-                counts["dead_letter"] += 1
-            else:
-                ev.status = "pending"
-                ev.last_error = detail[:500]
-                counts["retried"] += 1
+        if outcome == "processed":
+            ev.status = "processed"
+            ev.last_error = ""
+            ev.processed_at = now
+            counts["processed"] += 1
+        elif outcome == "awaiting_provider":
+            ev.status = "awaiting_provider"
+            ev.last_error = detail[:500]
+            counts["awaiting_provider"] += 1
+        elif outcome == "dead_letter" or ev.attempts >= max_attempts:
+            ev.status = "dead_letter"
+            ev.last_error = detail[:500]
+            counts["dead_letter"] += 1
+        else:
+            ev.status = "pending"
+            ev.last_error = detail[:500]
+            counts["retried"] += 1
 
-            sys_db.commit()
+        db.commit()
 
-        return counts
+    return counts

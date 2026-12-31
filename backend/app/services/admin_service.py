@@ -2,6 +2,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.database import fetch_platform_admin_metrics
 from app.models.entities import (
     AuditEvent,
     Business,
@@ -28,32 +29,74 @@ def get_platform_admin_overview(db: Session) -> dict:
     total_users = db.query(func.count(User.id)).scalar() or 0
     active_users = db.query(func.count(User.id)).filter(User.is_active.is_(True)).scalar() or 0
     total_orgs = db.query(func.count(Business.id)).scalar() or 0
-    total_txs = db.query(func.count(BusinessTransaction.id)).scalar() or 0
-    pending_outbox = db.query(func.count(OutboxEvent.id)).filter(OutboxEvent.status == "pending").scalar() or 0
-    failed_syncs = db.query(func.count(SyncOperation.id)).filter(SyncOperation.status != "confirmed").scalar() or 0
 
-    plan_counts = dict(
-        db.query(Subscription.plan_code, func.count(Subscription.id))
-        .group_by(Subscription.plan_code)
-        .all()
-    )
-    mrr_minor = int(
-        db.query(func.coalesce(func.sum(Subscription.price_minor_monthly), 0))
-        .filter(Subscription.status == "active")
-        .scalar()
-        or 0
-    )
-
-    ai_runs_count = db.query(func.count(ModelRun.id)).scalar() or 0
-    ai_tokens_total = int(
-        db.query(func.coalesce(func.sum(ModelRun.prompt_tokens + ModelRun.completion_tokens), 0)).scalar() or 0
-    )
-    ai_blocked = db.query(func.count(ModelRun.id)).filter(ModelRun.status == "blocked").scalar() or 0
+    pg_metrics = fetch_platform_admin_metrics(db)
+    if pg_metrics is not None:
+        total_txs = int(pg_metrics.get("total_txs", 0))
+        pending_outbox = int(pg_metrics.get("pending_outbox", 0))
+        failed_syncs = int(pg_metrics.get("failed_syncs", 0))
+        plan_counts = dict(pg_metrics.get("plans_breakdown") or {})
+        mrr_minor = int(pg_metrics.get("mrr_minor", 0))
+        ai_runs_count = int(pg_metrics.get("ai_runs_count", 0))
+        ai_tokens_total = int(pg_metrics.get("ai_tokens_total", 0))
+        ai_blocked = int(pg_metrics.get("ai_blocked", 0))
+        org_subs = dict(pg_metrics.get("org_subscriptions") or {})
+        audit_rows = [
+            {
+                "id": a.get("id", ""),
+                "business_id": a.get("business_id", ""),
+                "action": a.get("action", ""),
+                "resource_type": a.get("resource_type", ""),
+                "detail": "",
+                "created_at": str(a.get("created_at", "")),
+            }
+            for a in (pg_metrics.get("recent_audit_events") or [])
+        ]
+    else:
+        total_txs = db.query(func.count(BusinessTransaction.id)).scalar() or 0
+        pending_outbox = db.query(func.count(OutboxEvent.id)).filter(OutboxEvent.status == "pending").scalar() or 0
+        failed_syncs = db.query(func.count(SyncOperation.id)).filter(SyncOperation.status != "confirmed").scalar() or 0
+        plan_counts = dict(
+            db.query(Subscription.plan_code, func.count(Subscription.id))
+            .group_by(Subscription.plan_code)
+            .all()
+        )
+        mrr_minor = int(
+            db.query(func.coalesce(func.sum(Subscription.price_minor_monthly), 0))
+            .filter(Subscription.status == "active")
+            .scalar()
+            or 0
+        )
+        ai_runs_count = db.query(func.count(ModelRun.id)).scalar() or 0
+        ai_tokens_total = int(
+            db.query(func.coalesce(func.sum(ModelRun.prompt_tokens + ModelRun.completion_tokens), 0)).scalar() or 0
+        )
+        ai_blocked = db.query(func.count(ModelRun.id)).filter(ModelRun.status == "blocked").scalar() or 0
+        org_subs = None
+        audit_events = db.query(AuditEvent).order_by(AuditEvent.created_at.desc()).limit(30).all()
+        audit_rows = [
+            {
+                "id": a.id,
+                "business_id": a.business_id,
+                "action": a.action,
+                "resource_type": a.resource_type,
+                "detail": a.detail,
+                "created_at": a.created_at.isoformat(),
+            }
+            for a in audit_events
+        ]
 
     orgs = db.query(Business).order_by(Business.created_at.desc()).limit(50).all()
     org_rows = []
     for org in orgs:
-        sub = db.query(Subscription).filter_by(business_id=org.id).first()
+        if org_subs is not None:
+            sub_info = org_subs.get(org.id) or {}
+            plan_code = sub_info.get("plan_code", "free")
+            sub_status = sub_info.get("status", "active")
+        else:
+            sub = db.query(Subscription).filter_by(business_id=org.id).first()
+            plan_code = sub.plan_code if sub else "free"
+            sub_status = sub.status if sub else "active"
         members = db.query(func.count(Membership.id)).filter_by(business_id=org.id).scalar() or 0
         org_rows.append({
             "id": org.id,
@@ -61,8 +104,8 @@ def get_platform_admin_overview(db: Session) -> dict:
             "location": org.location,
             "currency": org.currency,
             "is_demo": org.is_demo,
-            "plan_code": sub.plan_code if sub else "free",
-            "subscription_status": sub.status if sub else "active",
+            "plan_code": plan_code,
+            "subscription_status": sub_status,
             "members_count": members,
             "created_at": org.created_at.isoformat(),
         })
@@ -83,7 +126,6 @@ def get_platform_admin_overview(db: Session) -> dict:
     ]
 
     sec_events = db.query(SecurityEvent).order_by(SecurityEvent.created_at.desc()).limit(30).all()
-    audit_events = db.query(AuditEvent).order_by(AuditEvent.created_at.desc()).limit(30).all()
     inquiries = db.query(ContactInquiry).order_by(ContactInquiry.created_at.desc()).limit(20).all()
 
     return {
@@ -122,17 +164,7 @@ def get_platform_admin_overview(db: Session) -> dict:
             }
             for e in sec_events
         ],
-        "recent_audit_events": [
-            {
-                "id": a.id,
-                "business_id": a.business_id,
-                "action": a.action,
-                "resource_type": a.resource_type,
-                "detail": a.detail,
-                "created_at": a.created_at.isoformat(),
-            }
-            for a in audit_events
-        ],
+        "recent_audit_events": audit_rows,
         "contact_inquiries": [
             {
                 "id": c.id,

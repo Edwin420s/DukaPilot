@@ -7,7 +7,11 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.database import get_system_session, resolve_billing_invoice_business_id, set_tenant_context
+from app.core.database import (
+    resolve_billing_invoice_business_id,
+    resolve_billing_invoice_business_id_by_id,
+    set_tenant_context,
+)
 from app.models.entities import (
     BillingInvoice,
     Business,
@@ -429,25 +433,29 @@ def confirm_invoice_payment_by_admin(
     notes: str = "",
 ) -> dict:
     """Allows a platform administrator to confirm verified bank/M-Pesa settlement for an unpaid invoice."""
-    with get_system_session(db) as sys_db:
-        inv = sys_db.get(BillingInvoice, invoice_id)
-        if not inv:
-            raise HTTPException(status_code=404, detail="Billing invoice not found.")
-        if inv.status == "paid":
-            raise HTTPException(status_code=409, detail="Invoice is already marked paid.")
-        if amount_minor is not None and amount_minor != inv.amount_minor:
-            raise HTTPException(
-                status_code=409,
-                detail=f"Amount mismatch: invoice expects {inv.amount_minor}, received {amount_minor}.",
-            )
-        return _activate_paid_invoice(
-            sys_db,
-            inv=inv,
-            payment_reference=payment_reference,
-            actor_user_id=admin_user_id,
-            raw_provider_payload={"confirmed_by_admin": admin_user_id, "notes": notes},
-            source_label="admin_verified_settlement",
+    business_id = resolve_billing_invoice_business_id_by_id(db, invoice_id)
+    if not business_id:
+        raise HTTPException(status_code=404, detail="Billing invoice not found.")
+    set_tenant_context(db, business_id)
+
+    inv = db.query(BillingInvoice).filter_by(id=invoice_id, business_id=business_id).first()
+    if not inv:
+        raise HTTPException(status_code=404, detail="Billing invoice not found.")
+    if inv.status == "paid":
+        raise HTTPException(status_code=409, detail="Invoice is already marked paid.")
+    if amount_minor is not None and amount_minor != inv.amount_minor:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Amount mismatch: invoice expects {inv.amount_minor}, received {amount_minor}.",
         )
+    return _activate_paid_invoice(
+        db,
+        inv=inv,
+        payment_reference=payment_reference,
+        actor_user_id=admin_user_id,
+        raw_provider_payload={"confirmed_by_admin": admin_user_id, "notes": notes},
+        source_label="admin_verified_settlement",
+    )
 
 
 def cancel_pending_invoice(db: Session, *, business: Business, user_id: str, invoice_id: str) -> dict:
