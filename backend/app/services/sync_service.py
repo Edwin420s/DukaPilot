@@ -42,3 +42,88 @@ def process_sync_batch(
             })
             continue
 
+        try:
+            if op.operation_type == "transaction":
+                tx_data = dict(op.payload)
+                tx_data["source"] = "offline_sync"
+                tx_data["client_operation_id"] = op_id
+                tx_in = TransactionIn(**tx_data)
+                tx = record_business_transaction(
+                    db,
+                    business=business,
+                    user_id=user_id,
+                    user_role=user_role,
+                    payload=tx_in,
+                    commit=False,
+                )
+                sync_rec = SyncOperation(
+                    business_id=business.id,
+                    user_id=user_id,
+                    client_operation_id=op_id,
+                    operation_type=op.operation_type,
+                    payload_json=json.dumps(op.payload, default=str),
+                    status="confirmed",
+                    result_resource_id=tx.id,
+                    processed_at=datetime.now(timezone.utc),
+                )
+                db.add(sync_rec)
+                db.commit()
+                confirmed_count += 1
+                results.append({
+                    "client_operation_id": op_id,
+                    "status": "confirmed",
+                    "duplicate": False,
+                    "resource_id": tx.id,
+                    "message": "Synced and posted to ledger.",
+                })
+            else:
+                raise HTTPException(status_code=422, detail=f"Unsupported sync operation: {op.operation_type}")
+        except HTTPException as exc:
+            db.rollback()
+            is_conflict = exc.status_code in (409, 422)
+            st = "conflict" if is_conflict else "rejected"
+            if is_conflict:
+                conflict_count += 1
+            else:
+                rejected_count += 1
+            # Record failed attempt for visibility unless permission error
+            if exc.status_code != 403:
+                db.add(
+                    SyncOperation(
+                        business_id=business.id,
+                        user_id=user_id,
+                        client_operation_id=op_id,
+                        operation_type=op.operation_type,
+                        payload_json=json.dumps(op.payload, default=str),
+                        status=st,
+                        error_message=str(exc.detail),
+                        processed_at=datetime.now(timezone.utc),
+                    )
+                )
+                db.commit()
+            results.append({
+                "client_operation_id": op_id,
+                "status": st,
+                "duplicate": False,
+                "resource_id": None,
+                "message": str(exc.detail),
+            })
+        except Exception as exc:
+            db.rollback()
+            rejected_count += 1
+            results.append({
+                "client_operation_id": op_id,
+                "status": "rejected",
+                "duplicate": False,
+                "resource_id": None,
+                "message": f"Invalid offline record: {exc}",
+            })
+
+    return {
+        "synced_at": datetime.now(timezone.utc).isoformat(),
+        "confirmed_count": confirmed_count,
+        "duplicate_count": duplicate_count,
+        "conflict_count": conflict_count,
+        "rejected_count": rejected_count,
+        "results": results,
+    }
