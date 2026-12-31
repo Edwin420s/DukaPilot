@@ -4,11 +4,11 @@ This checklist separates **Implemented**, **Automated-Tested / CI-Verified**, **
 
 ## Stage 1 — Code & Automated Verification (CI)
 
-- [x] Fail-closed PostgreSQL RLS across all 27 tenant tables + `journal_lines` with `FORCE ROW LEVEL SECURITY` and zero `app.bypass_rls` GUC (`0002_postgres_rls.py`, `0004_remove_rls_bypass_guc.py`).
-- [x] Live PostgreSQL 16 CI test under `dukapilot_app` (`NOSUPERUSER NOBYPASSRLS`) proving cross-tenant read/write/update/delete denial AND proving `SET LOCAL app.bypass_rls = 'true'` still returns 0 rows.
-- [x] Separated `dukapilot_system` (`SYSTEM_DATABASE_URL`) role for background workers and narrow `SECURITY DEFINER` webhook lookup functions.
+- [x] Fail-closed PostgreSQL RLS across all 27 tenant tables + `journal_lines` with `FORCE ROW LEVEL SECURITY` and zero `app.bypass_rls` GUC (`0002_postgres_rls.py`, `0004_remove_rls_bypass_guc.py`, `0005_isolate_privileged_db.py`).
+- [x] Structural API/Worker privilege isolation: `backend` API container receives ONLY `dukapilot_app` (`NOBYPASSRLS`) with zero `SYSTEM_DATABASE_URL` or `MIGRATION_DATABASE_URL`, isolated `migrate` init container, isolated `worker` container with `app/workers/system_db.py`, strict `docker-compose.prod.yml` with zero fallback passwords, and production startup guards.
+- [x] Live PostgreSQL 16 CI test under `dukapilot_app` (`NOSUPERUSER NOBYPASSRLS`) proving cross-tenant read/write/update/delete denial, `SET LOCAL app.bypass_rls = 'true'` denial, narrow `SECURITY DEFINER` function scoping, AND live PostgreSQL concurrent cashier stock-oversell prevention.
 - [x] Cookie-only browser authentication (`HTTP-only SameSite=Lax`) with server-bound `X-CSRF-Token` validation and zero `localStorage` token persistence.
-- [x] Honest M-Pesa callback trust: native Daraja `ResultURL` token/IP/`ConversationID`/receipt/amount verification AND gateway HMAC + `X-Mpesa-Timestamp` replay window verification; zero self-certified verification.
+- [x] Honest M-Pesa callback trust: native Daraja `ResultURL` header/token/IP/`ConversationID`/receipt/amount verification, URL-token log redaction, exact whole-shilling STK Push validation (no silent rounding), and gateway HMAC + `X-Mpesa-Timestamp` replay protection.
 - [x] Payment-gated subscription upgrade lifecycle (unpaid invoice -> verified callback -> plan activation; cancellation & failure never activate paid plans).
 - [x] Real-workload financial concurrency & edge-case suite: concurrent cashier sales, concurrent stock purchase & sale, multi-day split customer & supplier repayments, closed-period reversal behavior, offline transaction replay idempotency, damaged/return stock valuation, and cash reconciliation with pending offline sales.
 - [x] Explicit Alembic schema & incremental rollback checks (`upgrade head -> downgrade -> upgrade head`).
