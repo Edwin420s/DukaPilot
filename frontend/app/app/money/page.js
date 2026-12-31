@@ -146,13 +146,17 @@ export default function MoneyPage() {
   async function handleVerifyMpesa(mpesaTx) {
     setVerifyingId(mpesaTx.id);
     try {
-      await apiRequest(`/businesses/${activeBusinessId}/mpesa/transactions/${mpesaTx.id}/verify`, {
+      const updated = await apiRequest(`/businesses/${activeBusinessId}/mpesa/transactions/${mpesaTx.id}/verify`, {
         method: "POST",
       });
       triggerRefresh();
-      showToast(`M-Pesa code ${mpesaTx.mpesa_receipt} verified via Daraja adapter.`);
+      if (updated.verification_status === "provider_verified") {
+        showToast(`M-Pesa code ${mpesaTx.mpesa_receipt} is provider verified.`);
+      } else {
+        showToast(`Daraja status query submitted for ${mpesaTx.mpesa_receipt}. Waiting for Safaricom callback.`);
+      }
     } catch (err) {
-      showToast(err.message, "error");
+      showToast(err.message, "warning");
     } finally {
       setVerifyingId("");
     }
@@ -317,6 +321,12 @@ export default function MoneyPage() {
             <div className="flex items-center gap-2">
               <Smartphone className="h-4 w-4 text-forest" />
               <h2 className="text-base font-bold text-ink">M-Pesa Verification Log</h2>
+              {mpesaStatus && (
+                <StatusBadge
+                  status={mpesaStatus.live_credentials_configured ? "confirmed" : "manually_recorded"}
+                  label={mpesaStatus.live_credentials_configured ? "Daraja Live Connected" : "Daraja Not Connected"}
+                />
+              )}
             </div>
             <p className="mt-0.5 text-xs text-stone-500">
               {mpesaStatus?.policy || "Distinguishes manually typed M-Pesa codes from independently verified provider settlements."}
@@ -350,21 +360,33 @@ export default function MoneyPage() {
                     <td className="py-3 font-mono text-xs font-bold text-ink">{m.mpesa_receipt}</td>
                     <td className="py-3 text-stone-600">{m.payer_name || m.phone_number || "Walk-in customer"}</td>
                     <td className="py-3 text-right font-bold tabular-nums">{formatMoney(m.amount_minor, curr)}</td>
-                    <td className="py-3"><StatusBadge status={m.verification_status} /></td>
+                    <td className="py-3">
+                      <StatusBadge status={m.verification_status} />
+                      {m.mismatch_reason && (
+                        <div className="mt-1 text-[11px] font-medium text-red-700">{m.mismatch_reason}</div>
+                      )}
+                    </td>
                     <td className="py-3 text-xs text-stone-500">{m.transacted_at.slice(0, 10)}</td>
                     <td className="py-3 text-right">
-                      {m.verification_status !== "provider_verified" ? (
+                      {m.verification_status === "provider_verified" ? (
+                        <span className="text-xs font-semibold text-emerald-700">Provider Verified</span>
+                      ) : m.verification_status === "verification_pending" ? (
+                        <span className="text-xs font-semibold text-sky-700">Awaiting Safaricom Callback</span>
+                      ) : (
                         <button
                           type="button"
                           disabled={verifyingId === m.id}
                           onClick={() => handleVerifyMpesa(m)}
                           className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-forest-soft px-2.5 py-1 text-xs font-bold text-forest hover:bg-forest hover:text-white transition disabled:opacity-50"
+                          title={
+                            mpesaStatus?.live_credentials_configured
+                              ? "Query Safaricom Daraja Transaction Status API"
+                              : "Requires live Safaricom Daraja credentials on server"
+                          }
                         >
                           <ShieldCheck className="h-3.5 w-3.5" />
-                          {verifyingId === m.id ? "Verifying..." : "Verify via M-Pesa"}
+                          {verifyingId === m.id ? "Checking..." : "Query Daraja"}
                         </button>
-                      ) : (
-                        <span className="text-xs font-semibold text-emerald-700">Verified</span>
                       )}
                     </td>
                   </tr>
