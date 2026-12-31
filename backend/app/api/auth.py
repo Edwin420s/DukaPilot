@@ -154,3 +154,82 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
     return logout_user(db, request, response)
 
 
+@router.get("/auth/me")
+def me(user: User = Depends(current_user)):
+    return serialize_user(user)
+
+
+@router.patch("/auth/me")
+def update_me(payload: UserProfilePatch, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    if payload.full_name is not None:
+        user.full_name = payload.full_name.strip()
+    if payload.phone is not None:
+        user.phone = payload.phone.strip()
+    if payload.preferred_language is not None:
+        user.preferred_language = payload.preferred_language
+    db.commit()
+    db.refresh(user)
+    return serialize_user(user)
+
+
+@router.get("/auth/sessions")
+def list_sessions(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    sessions = (
+        db.query(UserSession)
+        .filter_by(user_id=user.id)
+        .order_by(UserSession.created_at.desc())
+        .limit(20)
+        .all()
+    )
+    return [
+        {
+            "id": s.id,
+            "device_label": s.device_label,
+            "ip_address": s.ip_address,
+            "is_revoked": s.is_revoked,
+            "expires_at": s.expires_at.isoformat(),
+            "last_seen_at": s.last_seen_at.isoformat(),
+            "created_at": s.created_at.isoformat(),
+        }
+        for s in sessions
+    ]
+
+
+@router.delete("/auth/sessions/{session_id}")
+def revoke_session(session_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    sess = db.query(UserSession).filter_by(id=session_id, user_id=user.id).first()
+    if not sess:
+        raise HTTPException(status_code=404, detail="Session not found.")
+    sess.is_revoked = True
+    db.commit()
+    return {"status": "revoked", "session_id": session_id}
+
+
+@router.post("/auth/forgot-password")
+def forgot_password(payload: ForgotPasswordIn, db: Session = Depends(get_db)):
+    return request_password_reset(db, payload.email)
+
+
+@router.post("/auth/reset-password")
+def do_reset_password(payload: ResetPasswordIn, db: Session = Depends(get_db)):
+    return reset_password(db, payload.token, payload.new_password)
+
+
+@router.post("/auth/verify-email")
+def verify_email(payload: VerifyEmailIn, db: Session = Depends(get_db)):
+    return verify_email_token(db, payload.token)
+
+
+@router.post("/auth/mfa/setup")
+def mfa_setup(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    return begin_mfa_setup(db, user)
+
+
+@router.post("/auth/mfa/enable")
+def mfa_enable(payload: MfaVerifyIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    return confirm_mfa_setup(db, user, payload.code)
+
+
+@router.post("/auth/mfa/disable")
+def mfa_disable(payload: MfaVerifyIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    return disable_mfa(db, user, payload.code)
