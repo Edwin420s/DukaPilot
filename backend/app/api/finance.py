@@ -183,3 +183,112 @@ def list_transactions(
 
 
 @router.get("/businesses/{business_id}/transactions/{tx_id}")
+def get_transaction(business_id: str, tx_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    require_permission(db, user, business_id, "transactions.view")
+    tx = db.query(BusinessTransaction).filter_by(id=tx_id, business_id=business_id).first()
+    if not tx:
+        raise HTTPException(status_code=404, detail="Transaction not found.")
+    out = serialize_transaction(db, tx)
+    atts = db.query(Attachment).filter_by(business_id=business_id, transaction_id=tx.id).all()
+    out["attachments"] = [serialize_attachment(a) for a in atts]
+    entry = db.get(JournalEntry, tx.journal_entry_id)
+    if entry:
+        acc_names = {
+            a.id: f"{a.code} {a.name}"
+            for a in db.query(FinancialAccount).filter_by(business_id=business_id).all()
+        }
+        out["journal_lines"] = [
+            {
+                "account_id": ln.account_id,
+                "account_name": acc_names.get(ln.account_id, ln.account_id),
+                "debit_minor": ln.debit_minor,
+                "credit_minor": ln.credit_minor,
+                "memo": ln.memo,
+            }
+            for ln in entry.lines
+        ]
+    return out
+
+
+@router.post("/businesses/{business_id}/transactions/{tx_id}/reverse")
+def reverse_transaction(
+    business_id: str,
+    tx_id: str,
+    payload: ReverseIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    require_permission(db, user, business_id, "transactions.reverse")
+    biz = db.get(Business, business_id)
+    return reverse_business_transaction(db, business=biz, user_id=user.id, tx_id=tx_id, reason=payload.reason)
+
+
+@router.post("/businesses/{business_id}/journal-entries", status_code=201)
+def create_journal_entry(
+    business_id: str,
+    payload: JournalEntryIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    require_permission(db, user, business_id, "journal.post")
+    entry = post_journal_entry(db, business_id, user.id, payload)
+    return {
+        "id": entry.id,
+        "reference": entry.reference,
+        "description": entry.description,
+        "entry_date": entry.entry_date.isoformat(),
+        "currency": entry.currency,
+        "status": entry.status,
+        "lines": [
+            {
+                "account_id": ln.account_id,
+                "debit_minor": ln.debit_minor,
+                "credit_minor": ln.credit_minor,
+                "memo": ln.memo,
+            }
+            for ln in entry.lines
+        ],
+    }
+
+
+@router.get("/businesses/{business_id}/journal-entries")
+def list_journal_entries(business_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    require_permission(db, user, business_id, "accounts.view")
+    entries = (
+        db.query(JournalEntry)
+        .filter_by(business_id=business_id)
+        .order_by(JournalEntry.entry_date.desc(), JournalEntry.created_at.desc())
+        .limit(100)
+        .all()
+    )
+    acc_map = {
+        a.id: f"{a.code} {a.name}"
+        for a in db.query(FinancialAccount).filter_by(business_id=business_id).all()
+    }
+    return [
+        {
+            "id": e.id,
+            "reference": e.reference,
+            "description": e.description,
+            "entry_date": e.entry_date.isoformat(),
+            "currency": e.currency,
+            "status": e.status,
+            "source_type": e.source_type,
+            "reverses_entry_id": e.reverses_entry_id,
+            "reversed_by_entry_id": e.reversed_by_entry_id,
+            "created_at": e.created_at.isoformat(),
+            "lines": [
+                {
+                    "account_id": ln.account_id,
+                    "account_name": acc_map.get(ln.account_id, ln.account_id),
+                    "debit_minor": ln.debit_minor,
+                    "credit_minor": ln.credit_minor,
+                    "memo": ln.memo,
+                }
+                for ln in e.lines
+            ],
+        }
+        for e in entries
+    ]
+
+
