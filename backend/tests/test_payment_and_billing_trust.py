@@ -474,3 +474,55 @@ def test_native_daraja_callback_auth_correlation_and_replay_protection(client, d
     )
     assert ok_gw.status_code == 200
     assert ok_gw.json()["verification_status"] == "provider_verified"
+
+    # 10. Authorization: Bearer header works on native Daraja callback without exposing token in query URL
+    bearer_replay = client.post(
+        "/api/v1/mpesa/daraja/callback",
+        json=native_payload,
+        headers={"Authorization": "Bearer secret-daraja-token-2027"},
+    )
+    assert bearer_replay.status_code == 200
+    assert bearer_replay.json()["idempotent_duplicate"] is True
+
+
+def test_stk_push_rejects_fractional_kes_and_redacts_callback_tokens(monkeypatch):
+    """Ensures STK Push never silently rounds fractional cents and log redaction scrubs URL callback tokens."""
+    import pytest
+    from fastapi import HTTPException
+
+    from app.core.logging import redact_sensitive
+    from app.services.mpesa_service import initiate_daraja_stk_push
+
+    monkeypatch.setattr(settings, "mpesa_consumer_key", "stk-k")
+    monkeypatch.setattr(settings, "mpesa_consumer_secret", "stk-s")
+    monkeypatch.setattr(settings, "mpesa_passkey", "stk-p")
+    monkeypatch.setattr(settings, "mpesa_stk_callback_url", "https://api.dukapilot.co.ke/api/v1/billing/webhook")
+
+    # Fractional amount (KES 399.50 = 39950 minor) MUST be rejected with 422 rather than silently rounded!
+    with pytest.raises(HTTPException) as exc_frac:
+        initiate_daraja_stk_push(
+            phone_number="+254712345678",
+            amount_minor=39950,
+            account_reference="INV-FRAC",
+            transaction_desc="Fractional test",
+        )
+    assert exc_frac.value.status_code == 422
+
+    # Sub-shilling amount (50 cents) MUST be rejected with 422
+    with pytest.raises(HTTPException) as exc_small:
+        initiate_daraja_stk_push(
+            phone_number="+254712345678",
+            amount_minor=50,
+            account_reference="INV-TINY",
+            transaction_desc="Sub-shilling test",
+        )
+    assert exc_small.value.status_code == 422
+
+    # URL query token & X-Callback-Token header MUST be scrubbed in logs
+    scrubbed = redact_sensitive(
+        "POST https://api.dukapilot.co.ke/api/v1/mpesa/daraja/callback?token=superSecretToken999&x=1 X-Callback-Token: anotherSecret888"
+    )
+    assert "superSecretToken999" not in scrubbed
+    assert "anotherSecret888" not in scrubbed
+    assert "token=[REDACTED]" in scrubbed
+    assert "X-Callback-Token: [REDACTED]" in scrubbed

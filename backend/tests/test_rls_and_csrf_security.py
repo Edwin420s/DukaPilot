@@ -128,20 +128,119 @@ def test_frontend_api_client_has_zero_localstorage_token_persistence():
     assert 'credentials: "include"' in src
 
 
+def test_api_process_has_no_privileged_database_access():
+    """Proves privileged BYPASSRLS sessions are structurally unavailable to the API module & container."""
+    import app.core.database as db_mod
+
+    # 1. Core database module used by FastAPI routes MUST NOT construct or export a system/BYPASSRLS engine
+    assert not hasattr(db_mod, "system_engine")
+    assert not hasattr(db_mod, "SystemSessionLocal")
+    assert not hasattr(db_mod, "get_system_session")
+
+    # 2. No HTTP API route module may import the worker-only privileged database module
+    api_dir = Path(__file__).resolve().parents[1] / "app" / "api"
+    for py_file in api_dir.glob("*.py"):
+        src = py_file.read_text(encoding="utf-8")
+        assert "system_db" not in src, f"{py_file.name} must never import app.workers.system_db"
+        assert "get_worker_system_session" not in src
+
+    # 3. Docker Compose API container (`backend`) MUST NOT receive SYSTEM_DATABASE_URL or MIGRATION_DATABASE_URL
+    repo_root = Path(__file__).resolve().parents[2]
+    compose_txt = (repo_root / "docker-compose.yml").read_text(encoding="utf-8")
+    backend_block = "\n".join(
+        ln for ln in compose_txt.split("  backend:")[1].split("  worker:")[0].splitlines() if not ln.lstrip().startswith("#")
+    )
+    assert "SYSTEM_DATABASE_URL" not in backend_block
+    assert "MIGRATION_DATABASE_URL" not in backend_block
+    assert "PROCESS_ROLE: api" in backend_block
+
+    # 4. Production Docker Compose file must require explicit secrets with zero fallback passwords
+    prod_compose = (repo_root / "docker-compose.prod.yml").read_text(encoding="utf-8")
+    prod_backend = "\n".join(
+        ln for ln in prod_compose.split("  backend:")[1].split("  worker:")[0].splitlines() if not ln.lstrip().startswith("#")
+    )
+    assert "SYSTEM_DATABASE_URL" not in prod_backend
+    assert "MIGRATION_DATABASE_URL" not in prod_backend
+    assert "change_in_prod" not in prod_compose
+    assert "dev-secret" not in prod_compose
+
+
 def test_production_config_guard_refuses_weak_defaults():
-    """Verifies production startup refuses default secrets or insecure cookies."""
+    """Verifies production startup enforces secrets, role separation, non-default DB passwords, and HTTPS callbacks."""
     unsafe = Settings(environment="production", cookie_secure=False)
     with pytest.raises(RuntimeError, match="Unsafe production configuration"):
         validate_production_settings(unsafe)
 
-    safe = Settings(
+    base_safe = dict(
         environment="production",
+        process_role="api",
         secret_key="a" * 48,
         mpesa_webhook_secret="b" * 32,
         billing_webhook_secret="c" * 32,
         cookie_secure=True,
+        seed_demo_on_startup=False,
+        database_url="postgresql+psycopg://dukapilot_app:UniqueStrongAppPw99!@db:5432/dukapilot",
     )
-    validate_production_settings(safe)
+    validate_production_settings(Settings(**base_safe))
+
+    # API process with SYSTEM_DATABASE_URL injected MUST fail fast!
+    with pytest.raises(RuntimeError, match="must NOT receive SYSTEM_DATABASE_URL"):
+        validate_production_settings(
+            Settings(
+                **base_safe,
+                system_database_url="postgresql+psycopg://dukapilot_system:UniqueSysPw99!@db:5432/dukapilot",
+            )
+        )
+
+    # API process connecting as privileged DB owner/system role MUST fail fast!
+    with pytest.raises(RuntimeError, match="dedicated NOBYPASSRLS role"):
+        validate_production_settings(
+            Settings(
+                **{**base_safe, "database_url": "postgresql+psycopg://dukapilot_system:UniquePw99!@db:5432/dukapilot"}
+            )
+        )
+
+    # Placeholder password in DATABASE_URL MUST fail fast!
+    with pytest.raises(RuntimeError, match="development placeholder password"):
+        validate_production_settings(
+            Settings(
+                **{**base_safe, "database_url": "postgresql+psycopg://dukapilot_app:dukapilot_app_change_in_prod@db:5432/dukapilot"}
+            )
+        )
+
+    # Worker process MUST have a distinct SYSTEM_DATABASE_URL
+    with pytest.raises(RuntimeError, match="requires SYSTEM_DATABASE_URL"):
+        validate_production_settings(Settings(**{**base_safe, "process_role": "worker"}))
+    validate_production_settings(
+        Settings(
+            **{**base_safe, "process_role": "worker"},
+            system_database_url="postgresql+psycopg://dukapilot_system:UniqueStrongSysPw99!@db:5432/dukapilot",
+        )
+    )
+
+    # Active Daraja config without HTTPS or strong MPESA_CALLBACK_TOKEN MUST fail fast!
+    with pytest.raises(RuntimeError, match="MPESA_CALLBACK_TOKEN"):
+        validate_production_settings(
+            Settings(
+                **base_safe,
+                mpesa_consumer_key="live-key",
+                mpesa_consumer_secret="live-sec",
+                mpesa_initiator_name="init",
+                mpesa_security_credential="cred",
+                mpesa_result_url="https://api.dukapilot.co.ke/api/v1/mpesa/daraja/callback",
+                mpesa_callback_token="",
+            )
+        )
+    with pytest.raises(RuntimeError, match="HTTPS"):
+        validate_production_settings(
+            Settings(
+                **base_safe,
+                mpesa_consumer_key="live-key",
+                mpesa_consumer_secret="live-sec",
+                mpesa_passkey="live-pass",
+                mpesa_stk_callback_url="http://insecure.example.com/callback",
+            )
+        )
 
 
 def test_session_tenant_context_persists_across_commits(db_session):
@@ -214,7 +313,7 @@ def test_live_postgres_fail_closed_rls_under_non_superuser_role():
         )
         sys_db.add_all([cust_a, cust_b, inv_b, mp_b])
         sys_db.commit()
-        biz_a_id, biz_b_id, cust_b_id = biz_a.id, biz_b.id, cust_b.id
+        biz_a_id, biz_b_id, cust_b_id, inv_b_id = biz_a.id, biz_b.id, cust_b.id, inv_b.id
     finally:
         sys_db.close()
 
@@ -230,13 +329,19 @@ def test_live_postgres_fail_closed_rls_under_non_superuser_role():
         assert len(rows_bypass_attempt) == 0, "app.bypass_rls GUC must NEVER bypass RLS!"
         app_db.rollback()
 
-        # 3. Narrow SECURITY DEFINER lookup functions return ONLY business_id for unauthenticated callbacks
-        #    without granting dukapilot_app direct table read access to Tenant Beta rows!
+        # 3. Narrow SECURITY DEFINER lookup & aggregate functions work strictly as dukapilot_app
+        #    WITHOUT granting direct table read access to Tenant Beta rows!
         resolved_inv_biz = app_db.execute(
             text("SELECT dukapilot_resolve_billing_invoice_business(:inv)"),
             {"inv": "INV-PG-RLS-BETA-01"},
         ).scalar()
         assert resolved_inv_biz == biz_b_id
+
+        resolved_inv_by_id = app_db.execute(
+            text("SELECT dukapilot_resolve_billing_invoice_business_by_id(:iid)"),
+            {"iid": inv_b_id},
+        ).scalar()
+        assert resolved_inv_by_id == biz_b_id
 
         resolved_mp_biz = app_db.execute(
             text("SELECT dukapilot_resolve_mpesa_conversation_business(:conv)"),
@@ -244,7 +349,12 @@ def test_live_postgres_fail_closed_rls_under_non_superuser_role():
         ).scalar()
         assert resolved_mp_biz == biz_b_id
 
+        admin_metrics = app_db.execute(text("SELECT dukapilot_platform_admin_metrics()")).scalar()
+        assert isinstance(admin_metrics, dict)
+        assert "plans_breakdown" in admin_metrics and "total_txs" in admin_metrics
+
         assert app_db.query(BillingInvoice).all() == []
+        assert app_db.query(Subscription).all() == []
         assert app_db.query(MpesaTransaction).all() == []
 
         # 4. Setting Tenant A context shows ONLY Tenant A rows — even if app.bypass_rls is set!
@@ -274,5 +384,112 @@ def test_live_postgres_fail_closed_rls_under_non_superuser_role():
         app_db.rollback()
     finally:
         app_db.close()
+
+    # 8. Live PostgreSQL 16 concurrency & ledger integrity under dukapilot_app (NOBYPASSRLS)
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from app.models.entities import Product, User
+    from app.services.business_service import create_business_with_defaults
+    from app.services.inventory_service import create_product
+    from app.services.ledger_service import compute_account_balances
+    from app.services.transaction_service import record_business_transaction
+
+    seed_app_db = AppSession()
+    try:
+        owner = User(email="pg.conc.owner@dukapilot.co.ke", full_name="PG Owner", password_hash="x")
+        seed_app_db.add(owner)
+        seed_app_db.commit()
+        seed_app_db.refresh(owner)
+
+        pg_biz = create_business_with_defaults(
+            seed_app_db,
+            owner=owner,
+            name="PG Concurrent Shop",
+            currency="KES",
+        )
+        pg_prod = create_product(
+            seed_app_db,
+            business=pg_biz,
+            user_id=owner.id,
+            payload=SimpleNamespace(
+                name="PG Flour 2kg",
+                sku="PG-FLR-2",
+                barcode="",
+                category="Staples",
+                unit="pkt",
+                purchase_cost_minor=15000,
+                selling_price_minor=20000,
+                quantity_on_hand=5,
+                low_stock_threshold=2,
+            ),
+        )
+        pg_bid, pg_pid, pg_uid = pg_biz.id, pg_prod["id"], owner.id
+    finally:
+        seed_app_db.close()
+
+    def pg_cashier_sell(qty: int):
+        s = AppSession()
+        try:
+            set_tenant_context(s, pg_bid)
+            b = s.get(Business, pg_bid)
+            tx = record_business_transaction(
+                s,
+                business=b,
+                user_id=pg_uid,
+                user_role="cashier",
+                payload=SimpleNamespace(
+                    tx_type="cash_sale",
+                    amount_minor=qty * 20000,
+                    tx_date=datetime.now(timezone.utc).date(),
+                    payment_method="cash",
+                    account_id=None,
+                    counter_account_id=None,
+                    expense_category_id=None,
+                    customer_id=None,
+                    credit_sale_id=None,
+                    supplier_id=None,
+                    supplier_invoice_id=None,
+                    product_id=pg_pid,
+                    quantity=qty,
+                    unit_cost_minor=None,
+                    due_date=None,
+                    invoice_number=None,
+                    mpesa_reference=None,
+                    verification_status="confirmed",
+                    description="PG concurrent sale",
+                    reference=None,
+                    source="web",
+                    client_operation_id=None,
+                ),
+                commit=True,
+            )
+            return ("ok", tx.id)
+        except Exception as exc:
+            s.rollback()
+            return ("err", str(exc))
+        finally:
+            s.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        r1 = pool.submit(pg_cashier_sell, 3)
+        r2 = pool.submit(pg_cashier_sell, 3)
+        outcomes = [r1.result(), r2.result()]
+
+    assert sum(1 for o in outcomes if o[0] == "ok") == 1
+    assert sum(1 for o in outcomes if o[0] == "err") == 1
+
+    check_db = AppSession()
+    try:
+        set_tenant_context(check_db, pg_bid)
+        p_final = check_db.get(Product, pg_pid)
+        assert p_final.quantity_on_hand == 2
+        bals = compute_account_balances(check_db, pg_bid)
+        assert sum(b["debit_minor"] for b in bals) == sum(b["credit_minor"] for b in bals)
+        inv_bal = next(b["balance_minor"] for b in bals if b["code"] == "1200")
+        assert inv_bal == 2 * 15000
+    finally:
+        check_db.close()
         sys_engine.dispose()
         app_engine.dispose()
