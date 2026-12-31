@@ -199,3 +199,81 @@ def get_dashboard_overview(
     unreconciled_names = [a["name"] for a in payment_accounts if not a["is_reconciled_recently"]]
     last_recon_at = last_recons[0].completed_at.isoformat() if last_recons and last_recons[0].completed_at else None
 
+    warnings = []
+    if not business.opening_balances_configured:
+        warnings.append("Opening cash balances have not been confirmed yet — cash totals reflect recorded transactions only.")
+    if unreconciled_names:
+        warnings.append(f"Accounts awaiting a recent cash count check: {', '.join(unreconciled_names)}.")
+
+    completeness_level = "reconciled" if not warnings else ("partial" if business.opening_balances_configured or last_recons else "initial")
+
+    return {
+        "business_id": business.id,
+        "business_name": business.name,
+        "is_demo": business.is_demo,
+        "currency": business.currency,
+        "period": {"start": p_start.isoformat(), "end": p_end.isoformat()},
+        "last_synced_at": datetime.now(timezone.utc).isoformat(),
+        "data_completeness": {
+            "level": completeness_level,
+            "opening_balances_configured": business.opening_balances_configured,
+            "last_reconciliation_at": last_recon_at,
+            "unreconciled_accounts": unreconciled_names,
+            "warnings": warnings,
+        },
+        "today": {
+            "date": today.isoformat(),
+            "money_received_minor": today_received,
+            "money_spent_minor": today_spent,
+            "personal_withdrawals_minor": today_withdrawn,
+            "net_cash_movement_minor": today_received - today_spent - today_withdrawn,
+            "transactions_count": len(today_txs),
+        },
+        "financial_overview": {
+            "opening_cash_minor": opening_cash,
+            "cash_received_minor": cash_received,
+            "cash_spent_minor": cash_spent,
+            "cash_spent_stock_minor": cash_spent_stock,
+            "cash_spent_expenses_minor": cash_spent_expenses,
+            "personal_withdrawals_minor": cash_withdrawn,
+            "owner_contributions_minor": owner_contributions,
+            "closing_cash_minor": closing_cash,
+            "outstanding_receivables_minor": wc["total_receivables_minor"],
+            "overdue_receivables_minor": wc["overdue_receivables_minor"],
+            "outstanding_payables_minor": wc["total_payables_minor"],
+            "immediate_obligations_minor": wc["immediate_obligations_minor"],
+            "available_working_capital_minor": wc["available_working_capital_minor"],
+            "safe_to_spend_on_stock_minor": wc["safe_to_spend_on_stock_minor"],
+            "payment_accounts": payment_accounts,
+        },
+        "performance_overview": {
+            "sales_revenue_minor": sales_revenue,
+            "other_income_minor": other_income,
+            "total_revenue_minor": total_revenue,
+            "cogs_minor": cogs,
+            "gross_profit_minor": gross_profit,
+            "gross_margin_pct": round((gross_profit / total_revenue) * 100, 1) if total_revenue > 0 else 0.0,
+            "operating_expenses_minor": operating_expenses,
+            "net_operating_result_minor": net_operating_result,
+            "net_margin_pct": round((net_operating_result / total_revenue) * 100, 1) if total_revenue > 0 else 0.0,
+            "personal_withdrawals_minor": personal_withdrawals,
+            "note": "Personal withdrawals are tracked separately from business expenses so your true shop profit stays accurate.",
+        },
+        "operational_overview": {
+            "inventory_value_minor": inv_summary["total_cost_value_minor"],
+            "inventory_retail_value_minor": inv_summary["total_retail_value_minor"],
+            "product_count": inv_summary["product_count"],
+            "low_stock_count": inv_summary["low_stock_count"],
+            "slow_moving_count": inv_summary["slow_moving_count"],
+            "slow_moving_capital_minor": inv_summary["slow_moving_capital_minor"],
+            "low_stock_items": inv_summary["low_stock_items"][:6],
+            "slow_moving_items": inv_summary["slow_moving_items"][:6],
+        },
+        "working_capital": wc,
+        "account_net_movements": [
+            {"account_id": b["account_id"], "account_name": b["name"], "net_minor": b["balance_minor"]}
+            for b in payment_accounts
+        ],
+    }
+
+
