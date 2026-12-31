@@ -297,3 +297,75 @@ export default function CustomersPage() {
         </div>
       )}
 
+      {/* Add Customer Modal */}
+      <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add Customer">
+        <form onSubmit={handleAddCustomer} className="space-y-4">
+          <div>
+            <label className="label-text">Customer Full Name</label>
+            <input required type="text" value={cForm.name} onChange={(e) => setCForm({ ...cForm, name: e.target.value })} placeholder="e.g. Jane Muthoni" className="input-field" />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label-text">Phone Number</label>
+              <input type="text" value={cForm.phone} onChange={(e) => setCForm({ ...cForm, phone: e.target.value })} placeholder="+254 7..." className="input-field" />
+            </div>
+            <div>
+              <label className="label-text">Credit Limit ({curr}, optional)</label>
+              <input type="number" min="0" value={cForm.credit_limit} onChange={(e) => setCForm({ ...cForm, credit_limit: e.target.value })} placeholder="e.g. 5000" className="input-field tabular-nums" />
+            </div>
+          </div>
+          <div>
+            <label className="label-text">Notes (optional)</label>
+            <input type="text" value={cForm.notes} onChange={(e) => setCForm({ ...cForm, notes: e.target.value })} placeholder="e.g. Apartment 3A, pays every Friday" className="input-field" />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setAddOpen(false)} className="btn-secondary">Cancel</button>
+            <button type="submit" className="btn-primary">Save Customer</button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Record Repayment Modal */}
+      <Modal
+        open={!!payTarget}
+        onClose={() => setPayTarget(null)}
+        title={payTarget ? `Record Repayment — ${payTarget.name}` : "Record Repayment"}
+        subtitle={payTarget ? `Current balance owed: ${formatMoney(payTarget.outstanding_balance_minor, curr)} (supports partial or full repayment)` : ""}
+      >
+        <form onSubmit={handleRecordPayment} className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label-text">Amount Received ({curr})</label>
+              <input required type="number" step="0.01" min="1" value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} className="input-field text-lg font-bold tabular-nums" />
+            </div>
+            <div>
+              <label className="label-text">Payment Method</label>
+              <select value={payForm.payment_method} onChange={(e) => setPayForm({ ...payForm, payment_method: e.target.value })} className="input-field">
+                <option value="cash">Cash</option>
+                <option value="mpesa">M-Pesa</option>
+                <option value="bank">Bank</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label className="label-text">Deposit Into Account</label>
+            <select value={payForm.account_id} onChange={(e) => setPayForm({ ...payForm, account_id: e.target.value })} className="input-field">
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>{a.name}</option>
+              ))}
+            </select>
+          </div>
+          {payForm.payment_method === "mpesa" && (
+            <div>
+              <label className="label-text">M-Pesa Reference (optional)</label>
+              <input type="text" value={payForm.mpesa_reference} onChange={(e) => setPayForm({ ...payForm, mpesa_reference: e.target.value })} placeholder="e.g. SJQ11A2B3C" className="input-field uppercase" />
+            </div>
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setPayTarget(null)} className="btn-secondary">Cancel</button>
+            <button type="submit" className="btn-primary">Confirm Repayment</button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Customer Statement Modal */}
