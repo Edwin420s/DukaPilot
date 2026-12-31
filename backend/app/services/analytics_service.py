@@ -277,3 +277,147 @@ def get_dashboard_overview(
     }
 
 
+def get_cash_flow_trends(db: Session, business: Business, days: int = 14) -> dict:
+    today = datetime.now(timezone.utc).date()
+    start = today - timedelta(days=max(days - 1, 1))
+    txs = (
+        db.query(BusinessTransaction)
+        .filter(
+            BusinessTransaction.business_id == business.id,
+            BusinessTransaction.status == "confirmed",
+            BusinessTransaction.tx_date >= start,
+            BusinessTransaction.tx_date <= today,
+        )
+        .all()
+    )
+
+    buckets: dict[str, dict] = {}
+    for i in range(days):
+        d = start + timedelta(days=i)
+        key = d.isoformat()
+        buckets[key] = {
+            "date": key,
+            "label": d.strftime("%d %b"),
+            "inflow_minor": 0,
+            "outflow_minor": 0,
+            "withdrawals_minor": 0,
+            "net_minor": 0,
+            "sales_minor": 0,
+        }
+
+    for t in txs:
+        key = t.tx_date.isoformat()
+        if key not in buckets:
+            continue
+        b = buckets[key]
+        if t.tx_type in ("cash_sale", "customer_payment", "other_income", "owner_contribution"):
+            b["inflow_minor"] += t.amount_minor
+        if t.tx_type in ("cash_sale", "credit_sale"):
+            b["sales_minor"] += t.amount_minor
+        if t.tx_type in ("expense", "supplier_payment") or (t.tx_type == "stock_purchase" and t.payment_method != "credit"):
+            b["outflow_minor"] += t.amount_minor
+        if t.tx_type == "owner_withdrawal":
+            b["withdrawals_minor"] += t.amount_minor
+
+    series = []
+    for b in buckets.values():
+        b["net_minor"] = b["inflow_minor"] - b["outflow_minor"] - b["withdrawals_minor"]
+        series.append(b)
+
+    return {
+        "currency": business.currency,
+        "days": days,
+        "series": series,
+        "totals": {
+            "inflow_minor": sum(x["inflow_minor"] for x in series),
+            "outflow_minor": sum(x["outflow_minor"] for x in series),
+            "withdrawals_minor": sum(x["withdrawals_minor"] for x in series),
+            "net_minor": sum(x["net_minor"] for x in series),
+            "sales_minor": sum(x["sales_minor"] for x in series),
+        },
+    }
+
+
+def get_profitability_analytics(
+    db: Session,
+    business: Business,
+    *,
+    period_start: date | None = None,
+    period_end: date | None = None,
+) -> dict:
+    today = datetime.now(timezone.utc).date()
+    p_end = period_end or today
+    p_start = period_start or (p_end - timedelta(days=29))
+
+    period_balances = compute_account_balances(db, business.id, start_date=p_start, end_date=p_end)
+    revenue = sum(b["balance_minor"] for b in period_balances if b["category"] == "revenue")
+    cogs = sum(b["balance_minor"] for b in period_balances if b["account_type"] == "cogs")
+    gross_profit = revenue - cogs
+
+    expense_breakdown = [
+        {"account_name": b["name"], "code": b["code"], "amount_minor": b["balance_minor"]}
+        for b in period_balances
+        if b["account_type"] in ("operating_expense", "adjustment") and b["balance_minor"] != 0
+    ]
+    expense_breakdown.sort(key=lambda x: x["amount_minor"], reverse=True)
+    total_expenses = sum(x["amount_minor"] for x in expense_breakdown)
+    net_operating_result = gross_profit - total_expenses
+    personal_withdrawals = sum(b["balance_minor"] for b in period_balances if b["account_type"] == "drawings")
+
+    # Product profitability from recorded sales transactions + product cost
+    prod_txs = (
+        db.query(BusinessTransaction, Product)
+        .join(Product, Product.id == BusinessTransaction.product_id)
+        .filter(
+            BusinessTransaction.business_id == business.id,
+            BusinessTransaction.status == "confirmed",
+            BusinessTransaction.tx_type.in_(["cash_sale", "credit_sale"]),
+            BusinessTransaction.tx_date >= p_start,
+            BusinessTransaction.tx_date <= p_end,
+        )
+        .all()
+    )
+    by_prod: dict[str, dict] = {}
+    for tx, prod in prod_txs:
+        qty = tx.quantity or 1
+        est_cost = qty * prod.purchase_cost_minor
+        rec = by_prod.setdefault(
+            prod.id,
+            {
+                "product_id": prod.id,
+                "product_name": prod.name,
+                "category": prod.category,
+                "units_sold": 0,
+                "revenue_minor": 0,
+                "cogs_minor": 0,
+                "gross_profit_minor": 0,
+            },
+        )
+        rec["units_sold"] += qty
+        rec["revenue_minor"] += tx.amount_minor
+        rec["cogs_minor"] += est_cost
+        rec["gross_profit_minor"] = rec["revenue_minor"] - rec["cogs_minor"]
+
+    product_margins = []
+    for rec in by_prod.values():
+        rev = rec["revenue_minor"]
+        rec["margin_pct"] = round((rec["gross_profit_minor"] / rev) * 100, 1) if rev > 0 else 0.0
+        product_margins.append(rec)
+    product_margins.sort(key=lambda x: x["gross_profit_minor"], reverse=True)
+
+    return {
+        "currency": business.currency,
+        "period": {"start": p_start.isoformat(), "end": p_end.isoformat()},
+        "revenue_minor": revenue,
+        "cogs_minor": cogs,
+        "gross_profit_minor": gross_profit,
+        "gross_margin_pct": round((gross_profit / revenue) * 100, 1) if revenue > 0 else 0.0,
+        "operating_expenses_minor": total_expenses,
+        "net_operating_result_minor": net_operating_result,
+        "net_margin_pct": round((net_operating_result / revenue) * 100, 1) if revenue > 0 else 0.0,
+        "personal_withdrawals_minor": personal_withdrawals,
+        "expense_breakdown": expense_breakdown,
+        "product_profitability": product_margins,
+    }
+
+
