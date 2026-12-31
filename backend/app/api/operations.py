@@ -1,6 +1,7 @@
+import hmac
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -24,6 +25,7 @@ from app.services.billing_service import (
 )
 from app.services.mpesa_service import (
     get_mpesa_adapter_status,
+    process_daraja_native_status_callback,
     process_mpesa_provider_webhook,
     record_mpesa_reference,
     serialize_mpesa_tx,
@@ -120,17 +122,61 @@ def verify_mpesa_transaction(
     return verify_mpesa_transaction_via_adapter(db, business=biz, user_id=user.id, mpesa_tx_id=mpesa_tx_id)
 
 
+def _enforce_mpesa_ip_allowlist(request: Request) -> None:
+    allowed = settings.allowed_mpesa_callback_ips
+    if not allowed:
+        return
+    client_ip = (request.headers.get("X-Forwarded-For", "").split(",")[0].strip()) or (
+        request.client.host if request.client else ""
+    )
+    if client_ip not in allowed:
+        raise HTTPException(status_code=403, detail="Callback source IP is not in MPESA_ALLOWED_CALLBACK_IPS.")
+
+
 @router.post("/mpesa/webhook")
 async def mpesa_webhook(
     request: Request,
     payload: MpesaWebhookIn,
     x_mpesa_signature: str | None = Header(default=None, alias="X-Mpesa-Signature"),
+    x_mpesa_timestamp: str | None = Header(default=None, alias="X-Mpesa-Timestamp"),
     db: Session = Depends(get_db),
 ):
+    """Trusted payment-gateway signed callback with optional IP allowlist & replay timestamp window."""
+    _enforce_mpesa_ip_allowlist(request)
+    if x_mpesa_timestamp or settings.environment.lower() == "production":
+        try:
+            ts = int(x_mpesa_timestamp or "0")
+        except ValueError:
+            raise HTTPException(status_code=401, detail="Invalid X-Mpesa-Timestamp header.")
+        now_ts = int(datetime.now(timezone.utc).timestamp())
+        if abs(now_ts - ts) > settings.mpesa_webhook_max_age_seconds:
+            raise HTTPException(status_code=401, detail="M-Pesa webhook timestamp expired (possible replay).")
+
     raw_bytes = await request.body()
     if not verify_webhook_signature(raw_bytes, x_mpesa_signature or "", settings.mpesa_webhook_secret):
         raise HTTPException(status_code=401, detail="Invalid M-Pesa webhook signature.")
     return process_mpesa_provider_webhook(db, payload, payload.model_dump(mode="json"))
+
+
+@router.post("/mpesa/daraja/callback")
+async def mpesa_daraja_native_callback(
+    request: Request,
+    token: str | None = Query(default=None),
+    x_callback_token: str | None = Header(default=None, alias="X-Callback-Token"),
+    db: Session = Depends(get_db),
+):
+    """Direct Safaricom Daraja ResultURL callback authenticated by private callback token, IP allowlist, and ConversationID."""
+    _enforce_mpesa_ip_allowlist(request)
+    if not settings.mpesa_callback_token:
+        raise HTTPException(
+            status_code=503,
+            detail="MPESA_CALLBACK_TOKEN is not configured; native Daraja callback endpoint is closed.",
+        )
+    supplied = (token or x_callback_token or "").strip()
+    if not supplied or not hmac.compare_digest(supplied, settings.mpesa_callback_token):
+        raise HTTPException(status_code=401, detail="Invalid Daraja callback authentication token.")
+    raw_body = await request.json()
+    return process_daraja_native_status_callback(db, raw_body)
 
 
 @router.get("/businesses/{business_id}/notifications")

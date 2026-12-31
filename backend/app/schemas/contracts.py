@@ -381,6 +381,7 @@ class MpesaWebhookIn(BaseModel):
     payer_name: str = ""
     amount_minor: int = Field(gt=0)
     tx_type: Literal["c2b_till", "stk_push", "b2c_payout"] = "c2b_till"
+    conversation_id: str = ""
 
 
 class NotificationPrefPatch(BaseModel):
