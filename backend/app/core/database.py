@@ -14,6 +14,21 @@ engine = create_engine(
     connect_args=connect_args,
 )
 
+# Dedicated privileged engine for narrowly scoped system jobs (admin analytics, demo seeding, Celery outbox).
+# In PostgreSQL production, SYSTEM_DATABASE_URL connects as a separately controlled role (dukapilot_system)
+# while DATABASE_URL connects as dukapilot_app (NOSUPERUSER NOBYPASSRLS) with zero RLS bypass capability.
+_system_url = settings.system_database_url or settings.database_url
+_system_is_sqlite = _system_url.startswith("sqlite")
+if _system_url == settings.database_url:
+    system_engine = engine
+else:
+    system_engine = create_engine(
+        _system_url,
+        future=True,
+        pool_pre_ping=True,
+        connect_args={"check_same_thread": False} if _system_is_sqlite else {},
+    )
+
 if is_sqlite:
     @event.listens_for(engine, "connect")
     def _set_sqlite_pragma(dbapi_connection, _connection_record):
@@ -29,18 +44,21 @@ SessionLocal = sessionmaker(
     expire_on_commit=False,
 )
 
+SystemSessionLocal = sessionmaker(
+    bind=system_engine,
+    autoflush=False,
+    autocommit=False,
+    expire_on_commit=False,
+)
+
 
 class Base(DeclarativeBase):
     pass
 
 
-def _apply_pg_rls_vars(connection, business_id: str | None, bypass_rls: bool) -> None:
+def _apply_pg_tenant_var(connection, business_id: str | None) -> None:
     if connection.dialect.name != "postgresql":
         return
-    connection.execute(
-        text("SELECT set_config('app.bypass_rls', :bypass, true)"),
-        {"bypass": "true" if bypass_rls else "false"},
-    )
     connection.execute(
         text("SELECT set_config('app.current_business_id', :bid, true)"),
         {"bid": business_id or ""},
@@ -49,12 +67,11 @@ def _apply_pg_rls_vars(connection, business_id: str | None, bypass_rls: bool) ->
 
 @event.listens_for(Session, "after_begin")
 def _reapply_tenant_context_on_new_transaction(session: Session, _transaction, connection):
-    """Re-establishes PostgreSQL transaction-local RLS context automatically after every commit/rollback."""
+    """Re-establishes PostgreSQL transaction-local tenant context automatically after every commit/rollback."""
     if connection.dialect.name != "postgresql":
         return
     bid = session.info.get("tenant_business_id")
-    bypass = bool(session.info.get("rls_bypass", False))
-    _apply_pg_rls_vars(connection, bid, bypass)
+    _apply_pg_tenant_var(connection, bid)
 
 
 def set_tenant_context(db: Session, business_id: str) -> None:
@@ -62,10 +79,8 @@ def set_tenant_context(db: Session, business_id: str) -> None:
     if not business_id:
         return
     db.info["tenant_business_id"] = business_id
-    db.info["rls_bypass"] = False
     bind = db.get_bind()
     if bind is not None and bind.dialect.name == "postgresql":
-        db.execute(text("SELECT set_config('app.bypass_rls', 'false', true)"))
         db.execute(
             text("SELECT set_config('app.current_business_id', :bid, true)"),
             {"bid": business_id},
@@ -75,37 +90,63 @@ def set_tenant_context(db: Session, business_id: str) -> None:
 def clear_tenant_context(db: Session) -> None:
     """Clears tenant context on the session so subsequent queries fail closed under PostgreSQL RLS."""
     db.info.pop("tenant_business_id", None)
-    db.info["rls_bypass"] = False
     bind = db.get_bind()
     if bind is not None and bind.dialect.name == "postgresql":
-        db.execute(text("SELECT set_config('app.bypass_rls', 'false', true)"))
         db.execute(text("SELECT set_config('app.current_business_id', '', true)"))
 
 
-@contextmanager
-def system_rls_bypass(db: Session):
-    """Explicit, narrowly scoped bypass for privileged platform-admin, seed, webhook-lookup, and worker jobs."""
-    prev_bypass = bool(db.info.get("rls_bypass", False))
-    prev_bid = db.info.get("tenant_business_id")
-    db.info["rls_bypass"] = True
+def resolve_billing_invoice_business_id(db: Session, invoice_number: str) -> str | None:
+    """Narrowly resolves ONLY the owning business_id for an invoice via PostgreSQL SECURITY DEFINER function."""
     bind = db.get_bind()
     if bind is not None and bind.dialect.name == "postgresql":
-        db.execute(text("SELECT set_config('app.bypass_rls', 'true', true)"))
+        return db.execute(
+            text("SELECT dukapilot_resolve_billing_invoice_business(:inv)"),
+            {"inv": invoice_number},
+        ).scalar()
+    from app.models.entities import BillingInvoice
+
+    row = db.query(BillingInvoice.business_id).filter_by(invoice_number=invoice_number).first()
+    return row[0] if row else None
+
+
+def resolve_mpesa_conversation_business_id(db: Session, conversation_id: str) -> str | None:
+    """Narrowly resolves ONLY the owning business_id for a Daraja ConversationID via SECURITY DEFINER function."""
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        return db.execute(
+            text("SELECT dukapilot_resolve_mpesa_conversation_business(:cid)"),
+            {"cid": conversation_id},
+        ).scalar()
+    from app.models.entities import MpesaTransaction
+
+    row = (
+        db.query(MpesaTransaction.business_id)
+        .filter(
+            (MpesaTransaction.conversation_id == conversation_id)
+            | (MpesaTransaction.originator_conversation_id == conversation_id)
+        )
+        .first()
+    )
+    return row[0] if row else None
+
+
+@contextmanager
+def get_system_session(existing_db: Session | None = None):
+    """Provides a privileged DB session backed by SYSTEM_DATABASE_URL (separate BYPASSRLS role on PostgreSQL).
+
+    When running on SQLite or when SYSTEM_DATABASE_URL is not separately configured and an existing
+    session is provided (e.g. local dev/tests), reuses existing_db cleanly.
+    """
+    if existing_db is not None and (
+        not settings.system_database_url or settings.system_database_url == settings.database_url
+    ):
+        yield existing_db
+        return
+    sys_db = SystemSessionLocal()
     try:
-        yield
+        yield sys_db
     finally:
-        db.info["rls_bypass"] = prev_bypass
-        if prev_bid is not None:
-            db.info["tenant_business_id"] = prev_bid
-        if bind is not None and bind.dialect.name == "postgresql":
-            db.execute(
-                text("SELECT set_config('app.bypass_rls', :bypass, true)"),
-                {"bypass": "true" if prev_bypass else "false"},
-            )
-            db.execute(
-                text("SELECT set_config('app.current_business_id', :bid, true)"),
-                {"bid": prev_bid or ""},
-            )
+        sys_db.close()
 
 
 def get_db():

@@ -9,6 +9,8 @@ class Settings(BaseSettings):
     environment: str = "development"
     secret_key: str = "dukapilot-local-dev-secret-key-change-in-production-32bytes"
     database_url: str = "sqlite:///./dukapilot.db"
+    # Optional dedicated PostgreSQL role (BYPASSRLS, non-superuser) strictly for admin/worker/seed ops
+    system_database_url: str = ""
     redis_url: str = "redis://localhost:6379/0"
     access_token_minutes: int = 120
     session_hours: int = 24 * 7
@@ -35,7 +37,13 @@ class Settings(BaseSettings):
     mpesa_result_url: str = ""
     mpesa_timeout_url: str = ""
     mpesa_stk_callback_url: str = ""
+    # Callback authentication controls:
+    # 1) Direct Safaricom Daraja callbacks: shared secret path/bearer token + edge IP allowlist + ConversationID correlation
+    # 2) Trusted gateway-signed callbacks: HMAC-SHA256 X-Mpesa-Signature + X-Mpesa-Timestamp replay window
+    mpesa_callback_token: str = ""
+    mpesa_allowed_callback_ips: str = ""
     mpesa_webhook_secret: str = "dukapilot-mpesa-webhook-dev-secret"
+    mpesa_webhook_max_age_seconds: int = 300
 
     # Billing payment webhook signing secret
     billing_webhook_secret: str = "dukapilot-billing-webhook-dev-secret"
@@ -61,6 +69,10 @@ class Settings(BaseSettings):
     @property
     def allowed_origins(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def allowed_mpesa_callback_ips(self) -> set[str]:
+        return {ip.strip() for ip in self.mpesa_allowed_callback_ips.split(",") if ip.strip()}
 
     @property
     def storage_path(self) -> Path:
