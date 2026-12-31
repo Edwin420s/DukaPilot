@@ -201,3 +201,98 @@ export default function DashboardPage() {
         </div>
       ) : overview && (
         <>
+          {/* HERO: Safe to Spend on New Stock + Transparent Working Capital Breakdown */}
+          <div className="grid gap-5 lg:grid-cols-12">
+            <div className="rounded-3xl bg-forest p-6 text-white shadow-soft lg:col-span-7">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-emerald-200">
+                  {t("dashboard.safeToSpend")}
+                </span>
+                <Link
+                  href="/app/analytics"
+                  className="rounded-full bg-white/15 px-3 py-1 text-[11px] font-semibold text-white hover:bg-white/25"
+                >
+                  Adjust Reserve Rules &rarr;
+                </Link>
+              </div>
+              <div className="mt-2 text-4xl font-extrabold tracking-tight tabular-nums">
+                {formatMoney(wc.safe_to_spend_on_stock_minor, curr)}
+              </div>
+              <p className="mt-1.5 text-xs text-emerald-100/90">{t("dashboard.safeToSpendSub")}</p>
+
+              {/* Plain-language Working Capital Formula Breakdown */}
+              <div className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <div className="rounded-2xl bg-white/10 p-3">
+                  <div className="text-[11px] text-emerald-100">Cash &amp; M-Pesa</div>
+                  <div className="mt-1 text-sm font-bold tabular-nums">{formatMoney(wc.available_cash_minor, curr)}</div>
+                </div>
+                <div className="rounded-2xl bg-white/10 p-3">
+                  <div className="text-[11px] text-emerald-100">+ Eligible Credit ({wc.policy.receivable_eligibility_pct}%)</div>
+                  <div className="mt-1 text-sm font-bold tabular-nums">{formatMoney(wc.eligible_receivables_minor, curr)}</div>
+                </div>
+                <div className="rounded-2xl bg-white/10 p-3">
+                  <div className="text-[11px] text-emerald-100">&minus; Bills Due ({wc.policy.payable_window_days}d)</div>
+                  <div className="mt-1 text-sm font-bold tabular-nums text-amber-200">
+                    {formatMoney(wc.immediate_obligations_minor, curr)}
+                  </div>
+                </div>
+                <div className="rounded-2xl bg-white/10 p-3">
+                  <div className="text-[11px] text-emerald-100">&minus; Safety Reserve</div>
+                  <div className="mt-1 text-sm font-bold tabular-nums text-amber-200">
+                    {formatMoney(wc.protected_reserves_minor, curr)}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Today's Cash Movement Snapshot */}
+            <div className="card flex flex-col justify-between p-6 lg:col-span-5">
+              <div>
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-stone-500">
+                    Today&apos;s Pulse ({todayStats.date})
+                  </span>
+                  <span className="text-xs font-semibold text-stone-500">
+                    {todayStats.transactions_count} recorded
+                  </span>
+                </div>
+                <div className="mt-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-2 text-sm text-stone-600">
+                      <ArrowDownLeft className="h-4 w-4 text-emerald-600" />
+                      {t("dashboard.todayReceived")}
+                    </span>
+                    <span className="text-base font-bold text-emerald-700 tabular-nums">
+                      {formatMoney(todayStats.money_received_minor, curr)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-2 text-sm text-stone-600">
+                      <ArrowUpRight className="h-4 w-4 text-stone-500" />
+                      {t("dashboard.todaySpent")}
+                    </span>
+                    <span className="text-base font-bold text-ink tabular-nums">
+                      {formatMoney(todayStats.money_spent_minor, curr)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-2 text-sm text-stone-600">
+                      <Split className="h-4 w-4 text-amber-700" />
+                      {t("dashboard.personalWithdrawals")}
+                    </span>
+                    <span className="text-base font-bold text-amber-800 tabular-nums">
+                      {formatMoney(todayStats.personal_withdrawals_minor, curr)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-5 flex items-center justify-between border-t border-stone-200 pt-3.5">
+                <span className="text-xs font-semibold text-stone-500">Today&apos;s Net Cash Change</span>
+                <span className="text-lg font-extrabold text-ink tabular-nums">
+                  {formatMoney(todayStats.net_cash_movement_minor, curr, { showPlus: true })}
+                </span>
+              </div>
+            </div>
+          </div>
+
