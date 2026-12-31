@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
-from app.core.database import get_db
+from app.core.database import get_db, set_tenant_context
 from app.core.security import current_user
 from app.models.entities import Business, ContactInquiry, User, UserSession
 from app.schemas.contracts import (
@@ -52,6 +52,7 @@ def get_public_demo_snapshot(db: Session = Depends(get_db)):
     """Returns live, database-computed metrics from the public demo shop (zero static/hardcoded numbers)."""
     info = ensure_demo_data(db)
     biz = db.get(Business, info["business_id"])
+    set_tenant_context(db, biz.id)
     ov = get_dashboard_overview(db, biz)
     recs = refresh_and_list_recommendations(db, biz)
     fin = ov["financial_overview"]

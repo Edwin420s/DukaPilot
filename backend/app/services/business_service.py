@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app.core.database import set_tenant_context
 from app.core.security import hash_password
 from app.models.entities import (
     AccountingPeriod,
@@ -44,6 +45,7 @@ def create_business_with_defaults(
     )
     db.add(business)
     db.flush()
+    set_tenant_context(db, business.id)
 
     db.add(Membership(user_id=owner.id, business_id=business.id, role="owner", status="active"))
     seed_default_coa_and_categories(db, business)

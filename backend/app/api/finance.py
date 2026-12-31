@@ -5,7 +5,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.database import get_db
+from app.core.database import get_db, set_tenant_context
 from app.core.idempotency import check_idempotency, store_idempotency
 from app.core.permissions import require_permission
 from app.core.security import current_user, verify_signed_download_token
@@ -376,7 +376,11 @@ def download_attachment(attachment_id: str, token: str = Query(...), db: Session
     claims = verify_signed_download_token(token)
     if claims.get("rid") != attachment_id:
         raise HTTPException(status_code=403, detail="Invalid download token.")
-    att = db.query(Attachment).filter_by(id=attachment_id, business_id=claims.get("bid")).first()
+    bid = claims.get("bid")
+    if not bid:
+        raise HTTPException(status_code=403, detail="Invalid download token.")
+    set_tenant_context(db, bid)
+    att = db.query(Attachment).filter_by(id=attachment_id, business_id=bid).first()
     if not att:
         raise HTTPException(status_code=404, detail="Receipt file not found.")
     full_path = settings.storage_path / att.storage_key
