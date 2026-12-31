@@ -95,3 +95,47 @@ def test_rbac_enforcement_across_roles(client):
     assert client.get("/api/v1/admin/overview", headers=owner_headers).status_code == 403
 
 
+def test_mfa_password_reset_and_login_throttling(client):
+    reg, headers = register_and_login(client, "sec@dukapilot.co.ke", "Security Tester", "OriginalPass2027!")
+
+    # Verify email
+    v_tok = reg.get("verification_token")
+    if v_tok:
+        ve = client.post("/api/v1/auth/verify-email", json={"token": v_tok})
+        assert ve.status_code == 200
+
+    # Setup & enable TOTP MFA
+    setup = client.post("/api/v1/auth/mfa/setup", headers=headers)
+    assert setup.status_code == 200
+    secret = setup.json()["secret"]
+    code = pyotp.TOTP(secret).now()
+    en = client.post("/api/v1/auth/mfa/enable", headers=headers, json={"code": code})
+    assert en.status_code == 200
+
+    # Login without MFA code -> returns mfa_required=True
+    step1 = client.post("/api/v1/auth/login", json={"email": "sec@dukapilot.co.ke", "password": "OriginalPass2027!"})
+    assert step1.status_code == 200
+    assert step1.json()["mfa_required"] is True
+
+    # Login WITH valid MFA code -> succeeds
+    step2 = client.post(
+        "/api/v1/auth/login",
+        json={"email": "sec@dukapilot.co.ke", "password": "OriginalPass2027!", "mfa_code": pyotp.TOTP(secret).now()},
+    )
+    assert step2.status_code == 200
+    assert step2.json()["access_token"]
+
+    # Password reset flow
+    fp = client.post("/api/v1/auth/forgot-password", json={"email": "sec@dukapilot.co.ke"})
+    assert fp.status_code == 200
+    r_tok = fp.json()["reset_token"]
+    assert r_tok
+    rp = client.post("/api/v1/auth/reset-password", json={"token": r_tok, "new_password": "BrandNewPass2027!"})
+    assert rp.status_code == 200
+
+    # Login lockout throttling after 5 failed attempts
+    for _ in range(5):
+        bad = client.post("/api/v1/auth/login", json={"email": "sec@dukapilot.co.ke", "password": "WrongPassword!"})
+        assert bad.status_code == 401
+    locked = client.post("/api/v1/auth/login", json={"email": "sec@dukapilot.co.ke", "password": "BrandNewPass2027!"})
+    assert locked.status_code == 429
