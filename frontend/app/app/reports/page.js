@@ -247,3 +247,117 @@ export default function ReportsPage() {
               )}
             </div>
 
+            {/* Recent Exports */}
+            {exportsList.length > 0 && (
+              <div className="card p-5">
+                <h3 className="text-sm font-bold text-ink">Recent Downloads</h3>
+                <div className="mt-3 divide-y divide-stone-100 text-xs">
+                  {exportsList.slice(0, 6).map((ex) => (
+                    <div key={ex.id} className="flex items-center justify-between py-2.5">
+                      <div>
+                        <span className="font-semibold capitalize text-ink">{ex.report_type.replace(/_/g, " ")}</span>
+                        <span className="ml-2 uppercase text-stone-500">({ex.export_format})</span>
+                        <span className="ml-2 text-stone-400">{ex.period_start} → {ex.period_end}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => downloadFileFromApi(ex.download_url, `dukapilot_${ex.report_type}.${ex.export_format}`)}
+                        className="font-bold text-forest hover:underline"
+                      >
+                        Download again
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        /* CSV Import Wizard */
+        <div className="card p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold text-ink">Import Existing Shop Records (CSV / Spreadsheet)</h2>
+              <p className="text-xs text-stone-500">
+                Bring in products, past sales/expenses, customer lists, or suppliers without retyping everything by hand.
+              </p>
+            </div>
+            <button type="button" onClick={handleLoadSampleTemplate} className="btn-secondary text-xs">
+              Load Sample {importType} CSV
+            </button>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label-text">What are you importing?</label>
+              <select
+                value={importType}
+                onChange={(e) => { setImportType(e.target.value); setPreview(null); }}
+                className="input-field"
+              >
+                <option value="products">Products &amp; Opening Stock</option>
+                <option value="transactions">Sales, Expenses &amp; Withdrawals</option>
+                <option value="customers">Customer List</option>
+                <option value="suppliers">Supplier List</option>
+              </select>
+            </div>
+            <div>
+              <label className="label-text">Upload CSV File</label>
+              <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-stone-300 bg-paper px-4 py-2.5 text-xs font-semibold text-ink hover:border-forest">
+                <Upload className="h-4 w-4 text-forest" />
+                <span>Choose .csv file from computer or phone</span>
+                <input type="file" accept=".csv,text/csv" onChange={handleFileSelect} className="hidden" />
+              </label>
+            </div>
+          </div>
+
+          <div>
+            <label className="label-text">CSV Content (paste or edit before validating)</label>
+            <textarea
+              rows={6}
+              value={csvText}
+              onChange={(e) => { setCsvText(e.target.value); setPreview(null); }}
+              placeholder="Click 'Load Sample CSV' above to see the exact format..."
+              className="input-field font-mono text-xs"
+            />
+          </div>
+
+          <div className="flex gap-3">
+            <button type="button" onClick={handlePreviewCsv} disabled={!csvText.trim()} className="btn-secondary">
+              Step 1: Validate &amp; Preview Rows
+            </button>
+            {preview && preview.valid_count > 0 && (
+              <button type="button" onClick={handleCommitCsv} disabled={importing} className="btn-primary">
+                {importing ? "Importing..." : `Step 2: Import ${preview.valid_count} Valid Row(s)`}
+              </button>
+            )}
+          </div>
+
+          {preview && (
+            <div className="rounded-2xl border border-stone-200 bg-paper p-4 space-y-3">
+              <div className="flex flex-wrap gap-3 text-xs font-bold">
+                <StatusBadge status="confirmed" label={`${preview.valid_count} Valid`} />
+                {preview.error_count > 0 && <StatusBadge status="rejected" label={`${preview.error_count} Need Fixing`} />}
+              </div>
+              {preview.errors?.length > 0 && (
+                <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800 space-y-1">
+                  {preview.errors.map((err, i) => (
+                    <div key={i}>Row {err.row}: {err.errors.join(", ")}</div>
+                  ))}
+                </div>
+              )}
+              {preview.preview_rows?.length > 0 && (
+                <div className="overflow-x-auto text-xs">
+                  <pre className="rounded-xl bg-white p-3 text-[11px] text-stone-700 overflow-x-auto">
+                    {JSON.stringify(preview.preview_rows.slice(0, 5), null, 2)}
+                  </pre>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
