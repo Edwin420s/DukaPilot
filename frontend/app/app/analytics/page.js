@@ -216,3 +216,80 @@ export default function AnalyticsPage() {
         </div>
       </div>
 
+      {/* Working Capital Policy Controls */}
+      {wc && (
+        <div className="card p-6">
+          <div className="flex items-center gap-2">
+            <SlidersHorizontal className="h-4 w-4 text-forest" />
+            <h2 className="text-base font-bold text-ink">Working-Capital Safety Rules</h2>
+          </div>
+          <p className="mt-1 text-xs text-stone-500">{wc.formula_explanation}</p>
+
+          <form onSubmit={handleSavePolicy} className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <label className="label-text">Current Credit Counted (%)</label>
+              <input
+                type="number"
+                min="0"
+                max="100"
+                value={policyForm.awc_receivable_eligibility_pct}
+                onChange={(e) => setPolicyForm({ ...policyForm, awc_receivable_eligibility_pct: e.target.value })}
+                className="input-field tabular-nums"
+              />
+              <p className="mt-1 text-[11px] text-stone-500">0% = strictest (cash only). Overdue debts are always excluded.</p>
+            </div>
+            <div>
+              <label className="label-text">Supplier Bills Window (Days)</label>
+              <input
+                type="number"
+                min="1"
+                max="90"
+                value={policyForm.awc_payable_window_days}
+                onChange={(e) => setPolicyForm({ ...policyForm, awc_payable_window_days: e.target.value })}
+                className="input-field tabular-nums"
+              />
+              <p className="mt-1 text-[11px] text-stone-500">Deducts supplier bills due within this window.</p>
+            </div>
+            <div>
+              <label className="label-text">Cash Safety Buffer (%)</label>
+              <input
+                type="number"
+                min="0"
+                max="90"
+                value={policyForm.awc_protected_reserve_pct}
+                onChange={(e) => setPolicyForm({ ...policyForm, awc_protected_reserve_pct: e.target.value })}
+                className="input-field tabular-nums"
+              />
+              <p className="mt-1 text-[11px] text-stone-500">Percent of cash held back for emergencies.</p>
+            </div>
+            <div>
+              <label className="label-text">Fixed Protected Reserve ({curr})</label>
+              <input
+                type="number"
+                min="0"
+                step="100"
+                value={policyForm.awc_protected_reserve_major}
+                onChange={(e) => setPolicyForm({ ...policyForm, awc_protected_reserve_major: e.target.value })}
+                className="input-field tabular-nums"
+              />
+              <p className="mt-1 text-[11px] text-stone-500">e.g. Monthly shop rent or salaries set aside.</p>
+            </div>
+            <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap items-center justify-between gap-3 border-t border-stone-200 pt-4">
+              <div className="text-sm font-semibold text-ink">
+                Resulting Safe-to-Spend Restocking Budget:{" "}
+                <span className="text-lg font-extrabold text-forest tabular-nums">
+                  {formatMoney(wc.safe_to_spend_on_stock_minor, curr)}
+                </span>
+              </div>
+              {["owner", "manager"].includes(activeBusiness?.role) && (
+                <button type="submit" disabled={savingPolicy} className="btn-primary">
+                  {savingPolicy ? "Saving..." : "Update Safety Rules"}
+                </button>
+              )}
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
