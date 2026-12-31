@@ -158,3 +158,54 @@ export default function TeamPage() {
         </div>
       </div>
 
+      {/* Invite Modal */}
+      <Modal open={inviteOpen} onClose={() => setInviteOpen(false)} title="Invite Staff Member or Accountant">
+        {createdInfo ? (
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950">
+              <div className="flex items-center gap-2 font-bold">
+                <UserCheck className="h-4 w-4" /> Access Granted to {createdInfo.full_name}
+              </div>
+              <p className="mt-1 text-xs">
+                Email: <strong>{createdInfo.email}</strong> · Role: <strong className="capitalize">{createdInfo.role}</strong>
+              </p>
+              {createdInfo.temporary_password && (
+                <p className="mt-2 rounded-lg bg-white px-3 py-2 font-mono text-xs text-ink">
+                  Temporary password: <strong>{createdInfo.temporary_password}</strong>
+                </p>
+              )}
+            </div>
+            <button type="button" onClick={() => setInviteOpen(false)} className="btn-primary w-full">Done</button>
+          </div>
+        ) : (
+          <form onSubmit={handleInvite} className="space-y-4">
+            <div>
+              <label className="label-text">Full Name</label>
+              <input required type="text" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} placeholder="e.g. Brian Otieno" className="input-field" />
+            </div>
+            <div>
+              <label className="label-text">Email Address</label>
+              <input required type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="staff@yourshop.co.ke" className="input-field" />
+            </div>
+            <div>
+              <label className="label-text">Permission Role</label>
+              <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} className="input-field">
+                {ROLE_DESCRIPTIONS.map((r) => (
+                  <option key={r.role} value={r.role}>{r.title} — {r.desc}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="label-text">Temporary Password (optional for new user)</label>
+              <input type="text" minLength={8} value={form.temporary_password} onChange={(e) => setForm({ ...form, temporary_password: e.target.value })} placeholder="Leave blank for default password" className="input-field" />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setInviteOpen(false)} className="btn-secondary">Cancel</button>
+              <button type="submit" className="btn-primary">Grant Access</button>
+            </div>
+          </form>
+        )}
+      </Modal>
+    </div>
+  );
+}
