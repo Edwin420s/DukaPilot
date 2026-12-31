@@ -123,3 +123,111 @@ export default function TransactionsPage() {
     setManualModalOpen(true);
   }
 
+  async function handlePostManualJournal(e) {
+    e.preventDefault();
+    const lines = manualForm.lines
+      .filter((ln) => ln.account_id && (parseMajorToMinor(ln.debit) > 0 || parseMajorToMinor(ln.credit) > 0))
+      .map((ln) => ({
+        account_id: ln.account_id,
+        debit_minor: parseMajorToMinor(ln.debit),
+        credit_minor: parseMajorToMinor(ln.credit),
+        memo: ln.memo || "",
+      }));
+    const totDebit = lines.reduce((s, l) => s + l.debit_minor, 0);
+    const totCredit = lines.reduce((s, l) => s + l.credit_minor, 0);
+    if (lines.length < 2 || totDebit <= 0 || totDebit !== totCredit) {
+      showToast("Journal entry must have at least 2 lines where total debits equal total credits.", "error");
+      return;
+    }
+    setPostingJournal(true);
+    try {
+      await apiRequest(`/businesses/${activeBusinessId}/journal-entries`, {
+        method: "POST",
+        body: {
+          reference: manualForm.reference,
+          description: manualForm.description,
+          entry_date: manualForm.entry_date,
+          currency: curr,
+          lines,
+        },
+      });
+      setManualModalOpen(false);
+      triggerRefresh();
+      showToast("Manual journal entry posted to ledger.");
+    } catch (err) {
+      showToast(err.message || "Could not post journal entry", "error");
+    } finally {
+      setPostingJournal(false);
+    }
+  }
+
+  async function handleReverseJournal(e) {
+    e.preventDefault();
+    if (!reverseJournalTarget) return;
+    try {
+      await apiRequest(`/businesses/${activeBusinessId}/journal-entries/${reverseJournalTarget.id}/reverse`, {
+        method: "POST",
+        body: { reason: reverseJournalReason },
+      });
+      setReverseJournalTarget(null);
+      setReverseJournalReason("");
+      triggerRefresh();
+      showToast("Journal entry reversed cleanly with an opposite mirror entry.");
+    } catch (err) {
+      showToast(err.message || "Could not reverse journal entry", "error");
+    }
+  }
+
+  async function handleReverse(e) {
+    e.preventDefault();
+    if (!reverseTarget) return;
+    setReversing(true);
+    try {
+      await apiRequest(`/businesses/${activeBusinessId}/transactions/${reverseTarget.id}/reverse`, {
+        method: "POST",
+        body: { reason: reverseReason },
+      });
+      setReverseTarget(null);
+      setReverseReason("");
+      triggerRefresh();
+      showToast("Transaction reversed cleanly. Original entry preserved in audit trail.");
+    } catch (err) {
+      showToast(err.message, "error");
+    } finally {
+      setReversing(false);
+    }
+  }
+
+  async function handleReceiptUpload(e) {
+    const file = e.target.files?.[0];
+    if (!file || !attachTarget) return;
+    setUploading(true);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("transaction_id", attachTarget.id);
+      await apiRequest(`/businesses/${activeBusinessId}/attachments`, {
+        method: "POST",
+        body: form,
+        isFormData: true,
+      });
+      setAttachTarget(null);
+      triggerRefresh();
+      showToast("Receipt uploaded and attached.");
+    } catch (err) {
+      showToast(err.message, "error");
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function submitDraftToSync(op) {
+    await updateOfflineOperation({ ...op, status: "pending_sync", error_message: "" });
+    await refreshPendingOps(activeBusinessId);
+    if (effectiveOnline) {
+      await syncOfflineNow();
+    } else {
+      showToast("Queued for sync when internet reconnects.", "warning");
+    }
+  }
+
