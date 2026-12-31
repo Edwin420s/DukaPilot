@@ -215,3 +215,106 @@ def change_member_role(
     return {"membership_id": target.id, "role": target.role}
 
 
+@router.delete("/businesses/{business_id}/members/{membership_id}")
+def remove_member(
+    business_id: str,
+    membership_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    require_permission(db, user, business_id, "team.manage")
+    target = db.query(Membership).filter_by(id=membership_id, business_id=business_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="Team member not found.")
+    if target.role == "owner":
+        owners_count = db.query(Membership).filter_by(business_id=business_id, role="owner", status="active").count()
+        if owners_count <= 1:
+            raise HTTPException(status_code=422, detail="Cannot remove the sole owner of a business.")
+    target.status = "suspended"
+    record_audit(
+        db,
+        business_id=business_id,
+        actor_user_id=user.id,
+        action="team.member.removed",
+        resource_type="membership",
+        resource_id=target.id,
+    )
+    db.commit()
+    return {"status": "removed", "membership_id": membership_id}
+
+
+@router.get("/businesses/{business_id}/periods")
+def list_periods(business_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    require_permission(db, user, business_id, "accounts.view")
+    rows = (
+        db.query(AccountingPeriod)
+        .filter_by(business_id=business_id)
+        .order_by(AccountingPeriod.start_date.desc())
+        .all()
+    )
+    return [
+        {
+            "id": p.id,
+            "name": p.name,
+            "start_date": p.start_date.isoformat(),
+            "end_date": p.end_date.isoformat(),
+            "status": p.status,
+            "closed_at": p.closed_at.isoformat() if p.closed_at else None,
+        }
+        for p in rows
+    ]
+
+
+@router.post("/businesses/{business_id}/periods", status_code=201)
+def create_period(
+    business_id: str,
+    payload: AccountingPeriodIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    require_permission(db, user, business_id, "accounts.manage")
+    if payload.end_date < payload.start_date:
+        raise HTTPException(status_code=422, detail="End date must be on or after start date.")
+    p = AccountingPeriod(
+        business_id=business_id,
+        name=payload.name.strip(),
+        start_date=payload.start_date,
+        end_date=payload.end_date,
+        status="open",
+    )
+    db.add(p)
+    db.commit()
+    db.refresh(p)
+    return {
+        "id": p.id,
+        "name": p.name,
+        "start_date": p.start_date.isoformat(),
+        "end_date": p.end_date.isoformat(),
+        "status": p.status,
+    }
+
+
+@router.post("/businesses/{business_id}/periods/{period_id}/close")
+def close_period(business_id: str, period_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    require_permission(db, user, business_id, "accounts.manage")
+    p = db.query(AccountingPeriod).filter_by(id=period_id, business_id=business_id).first()
+    if not p:
+        raise HTTPException(status_code=404, detail="Accounting period not found.")
+    p.status = "closed"
+    p.closed_by = user.id
+    p.closed_at = datetime.now(timezone.utc)
+    record_audit(db, business_id=business_id, actor_user_id=user.id, action="period.closed", resource_type="accounting_period", resource_id=p.id)
+    db.commit()
+    return {"id": p.id, "status": p.status}
+
+
+@router.post("/businesses/{business_id}/periods/{period_id}/reopen")
+def reopen_period(business_id: str, period_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    require_permission(db, user, business_id, "business.manage")
+    p = db.query(AccountingPeriod).filter_by(id=period_id, business_id=business_id).first()
+    if not p:
+        raise HTTPException(status_code=404, detail="Accounting period not found.")
+    p.status = "open"
+    record_audit(db, business_id=business_id, actor_user_id=user.id, action="period.reopened", resource_type="accounting_period", resource_id=p.id)
+    db.commit()
+    return {"id": p.id, "status": p.status}
