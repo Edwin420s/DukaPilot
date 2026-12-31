@@ -49,7 +49,7 @@ jobs:
           PGPASSWORD=dukapilot_owner_ci_pw psql -h 127.0.0.1 -U dukapilot -d dukapilot -f infrastructure/postgres/init-roles.sql
       - name: Install backend dependencies
         working-directory: backend
-        run: pip install -e ".[dev]"
+        run: pip install -e ".[dev,postgres]"
       - name: Run explicit migrations & incremental rollback check against PostgreSQL
         working-directory: backend
         env:
