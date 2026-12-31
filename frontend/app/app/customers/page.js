@@ -369,3 +369,122 @@ export default function CustomersPage() {
       </Modal>
 
       {/* Customer Statement Modal */}
+      <Modal
+        open={!!statement}
+        onClose={() => setStatement(null)}
+        title={statement ? `Customer Statement — ${statement.customer.name}` : "Statement"}
+        subtitle={statement ? `${statement.business_name} · Generated ${statement.generated_at.slice(0, 10)}` : ""}
+        maxWidth="max-w-2xl"
+      >
+        {statement && (
+          <div className="space-y-5">
+            <div className="grid grid-cols-3 gap-3 rounded-2xl bg-paper p-4 text-center">
+              <div>
+                <div className="text-[11px] text-stone-500">Total Credit</div>
+                <div className="mt-0.5 text-sm font-bold tabular-nums">{formatMoney(statement.customer.total_credit_minor, curr)}</div>
+              </div>
+              <div>
+                <div className="text-[11px] text-stone-500">Total Repaid</div>
+                <div className="mt-0.5 text-sm font-bold text-emerald-700 tabular-nums">{formatMoney(statement.customer.total_repaid_minor, curr)}</div>
+              </div>
+              <div>
+                <div className="text-[11px] text-stone-500">Balance Due</div>
+                <div className="mt-0.5 text-sm font-extrabold text-red-700 tabular-nums">{formatMoney(statement.customer.outstanding_balance_minor, curr)}</div>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-stone-200 uppercase text-stone-500">
+                  <tr>
+                    <th className="pb-2">Date</th>
+                    <th className="pb-2">Description</th>
+                    <th className="pb-2 text-right">Credit</th>
+                    <th className="pb-2 text-right">Paid</th>
+                    <th className="pb-2 text-right">Running Bal</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-stone-100">
+                  {statement.statement_lines.map((ln, i) => (
+                    <tr key={i}>
+                      <td className="py-2">{ln.date}</td>
+                      <td className="py-2">
+                        <div className="font-semibold text-ink">{ln.description}</div>
+                        {ln.dispute_note && <div className="text-red-700">Dispute: {ln.dispute_note}</div>}
+                        {ln.credit_sale_id && ln.status !== "paid" && (
+                          <button
+                            type="button"
+                            onClick={() => { setDisputeTarget({ id: ln.credit_sale_id }); setDisputeNote(ln.dispute_note || ""); }}
+                            className="text-[11px] font-semibold text-amber-800 underline"
+                          >
+                            Add / Edit Dispute Note
+                          </button>
+                        )}
+                      </td>
+                      <td className="py-2 text-right tabular-nums">{ln.charge_minor ? formatMoney(ln.charge_minor, curr) : "-"}</td>
+                      <td className="py-2 text-right text-emerald-700 tabular-nums">{ln.payment_minor ? formatMoney(ln.payment_minor, curr) : "-"}</td>
+                      <td className="py-2 text-right font-bold tabular-nums">{formatMoney(ln.running_balance_minor, curr)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => window.print()} className="btn-secondary">
+                <Printer className="h-4 w-4" /> Print Statement
+              </button>
+              <button type="button" onClick={() => setStatement(null)} className="btn-primary">Done</button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Dispute Note Modal */}
+      <Modal open={!!disputeTarget} onClose={() => setDisputeTarget(null)} title="Record Customer Dispute Note">
+        <form onSubmit={handleSaveDispute} className="space-y-4">
+          <div>
+            <label className="label-text">Dispute Details</label>
+            <textarea required rows={3} value={disputeNote} onChange={(e) => setDisputeNote(e.target.value)} placeholder="e.g. Customer says 1 item was returned damaged..." className="input-field" />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setDisputeTarget(null)} className="btn-secondary">Cancel</button>
+            <button type="submit" className="btn-primary">Save Note</button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit Customer Modal */}
+      <Modal
+        open={!!editTarget}
+        onClose={() => setEditTarget(null)}
+        title={editTarget ? `Edit Customer — ${editTarget.name}` : "Edit Customer"}
+      >
+        <form onSubmit={handleUpdateCustomer} className="space-y-4">
+          <div>
+            <label className="label-text">Customer Full Name</label>
+            <input required type="text" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} className="input-field" />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label-text">Phone Number</label>
+              <input type="text" value={editForm.phone} onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })} className="input-field" />
+            </div>
+            <div>
+              <label className="label-text">Credit Limit ({curr})</label>
+              <input type="number" min="0" value={editForm.credit_limit} onChange={(e) => setEditForm({ ...editForm, credit_limit: e.target.value })} placeholder="0 = No cap" className="input-field tabular-nums" />
+            </div>
+          </div>
+          <div>
+            <label className="label-text">Notes</label>
+            <input type="text" value={editForm.notes} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} className="input-field" />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setEditTarget(null)} className="btn-secondary">Cancel</button>
+            <button type="submit" className="btn-primary">Save Changes</button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}
