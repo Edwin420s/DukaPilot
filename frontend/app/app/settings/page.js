@@ -166,3 +166,122 @@ export default function SettingsPage() {
       </div>
 
       <div className="grid gap-6 lg:grid-cols-12">
+        {/* Shop Profile */}
+        <div className="card p-6 lg:col-span-6">
+          <h2 className="text-base font-bold text-ink">Shop Profile &amp; Stock Policy</h2>
+          <form onSubmit={saveBusiness} className="mt-4 space-y-4">
+            <div>
+              <label className="label-text">Shop Name</label>
+              <input type="text" disabled={!canManage} value={bizForm.name} onChange={(e) => setBizForm({ ...bizForm, name: e.target.value })} className="input-field" />
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="label-text">Business Type</label>
+                <input type="text" disabled={!canManage} value={bizForm.business_type} onChange={(e) => setBizForm({ ...bizForm, business_type: e.target.value })} className="input-field" />
+              </div>
+              <div>
+                <label className="label-text">Location</label>
+                <input type="text" disabled={!canManage} value={bizForm.location} onChange={(e) => setBizForm({ ...bizForm, location: e.target.value })} className="input-field" />
+              </div>
+            </div>
+            <div className="flex items-center justify-between rounded-xl border border-stone-200 bg-paper px-4 py-3">
+              <div>
+                <div className="text-xs font-bold text-ink">Allow Negative Stock</div>
+                <div className="text-[11px] text-stone-500">Off by default to prevent accidental overselling.</div>
+              </div>
+              <input
+                type="checkbox"
+                disabled={!canManage}
+                checked={bizForm.allow_negative_stock}
+                onChange={(e) => setBizForm({ ...bizForm, allow_negative_stock: e.target.checked })}
+                className="h-4 w-4 accent-forest"
+              />
+            </div>
+
+            <div className="flex items-center justify-between rounded-xl border border-stone-200 bg-paper px-4 py-3">
+              <div>
+                <div className="text-xs font-bold text-ink">Display Language</div>
+                <div className="text-[11px] text-stone-500">Full English or Kiswahili workspace</div>
+              </div>
+              <div className="inline-flex rounded-lg border border-stone-200 bg-white p-0.5 text-xs font-bold">
+                <button type="button" onClick={() => setLang("en")} className={`rounded-md px-3 py-1 ${lang === "en" ? "bg-forest text-white" : "text-stone-600"}`}>English</button>
+                <button type="button" onClick={() => setLang("sw")} className={`rounded-md px-3 py-1 ${lang === "sw" ? "bg-forest text-white" : "text-stone-600"}`}>Kiswahili</button>
+              </div>
+            </div>
+
+            {canManage && (
+              <button type="submit" className="btn-primary">Save Shop Settings</button>
+            )}
+          </form>
+        </div>
+
+        {/* Two-Factor Authentication, Account Profile & Data Export */}
+        <div className="space-y-6 lg:col-span-6">
+          <div className="card p-6">
+            <div className="flex items-center gap-2">
+              <User className="h-4 w-4 text-forest" />
+              <h2 className="text-base font-bold text-ink">My Account Profile</h2>
+            </div>
+            <form onSubmit={saveProfile} className="mt-4 grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="label-text">Full Name</label>
+                <input
+                  required
+                  type="text"
+                  value={profileForm.full_name}
+                  onChange={(e) => setProfileForm({ ...profileForm, full_name: e.target.value })}
+                  className="input-field"
+                />
+              </div>
+              <div>
+                <label className="label-text">Phone Number</label>
+                <input
+                  type="text"
+                  value={profileForm.phone}
+                  onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
+                  placeholder="+254 7..."
+                  className="input-field"
+                />
+              </div>
+              <div className="sm:col-span-2 flex items-center justify-between pt-1">
+                <span className="text-xs text-stone-500">Signed in as {user?.email}</span>
+                <button type="submit" className="btn-secondary text-xs">Update Profile</button>
+              </div>
+            </form>
+          </div>
+
+          <div className="card p-6">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-forest" />
+                <h2 className="text-base font-bold text-ink">Two-Factor Authentication (MFA)</h2>
+              </div>
+              <StatusBadge status={user?.mfa_enabled ? "confirmed" : "draft"} label={user?.mfa_enabled ? "Enabled" : "Optional"} />
+            </div>
+            <p className="mt-1.5 text-xs text-stone-500">
+              Protect your shop login with a 6-digit code from Google Authenticator, Authy, or Microsoft Authenticator.
+            </p>
+
+            {user?.mfa_enabled ? (
+              <form onSubmit={disableMfa} className="mt-4 flex gap-2">
+                <input type="text" required maxLength={6} value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} placeholder="6-digit code to disable" className="input-field" />
+                <button type="submit" className="btn-secondary shrink-0 text-red-700">Disable MFA</button>
+              </form>
+            ) : mfaSetupData ? (
+              <form onSubmit={confirmMfa} className="mt-4 space-y-3 rounded-2xl border border-emerald-200 bg-forest-soft p-4">
+                <div className="text-xs font-bold text-forest">Add this setup key to your Authenticator App:</div>
+                <div className="rounded-lg bg-white px-3 py-2 font-mono text-xs font-bold text-ink break-all">
+                  {mfaSetupData.secret}
+                </div>
+                <div className="flex gap-2">
+                  <input type="text" required maxLength={6} value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} placeholder="Enter 6-digit code" className="input-field" />
+                  <button type="submit" className="btn-primary shrink-0">Verify &amp; Enable</button>
+                </div>
+              </form>
+            ) : (
+              <button type="button" onClick={startMfa} className="btn-secondary mt-4">
+                <ShieldCheck className="h-4 w-4" /> Set Up Authenticator App
+              </button>
+            )}
+          </div>
+
