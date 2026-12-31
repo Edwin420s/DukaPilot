@@ -183,3 +183,101 @@ export default function HomePage() {
                     </span>
                   </div>
 
+                  {/* Hero Working Capital Card inside preview */}
+                  <div className="mt-4 rounded-2xl bg-forest p-5 text-white">
+                    <div className="text-xs font-semibold uppercase tracking-wide text-emerald-100">
+                      Safe to Spend on Next Stock Order
+                    </div>
+                    <div className="mt-1.5 text-3xl font-extrabold tabular-nums">
+                      {formatMoney(snapshot.safe_to_spend_on_stock_minor, curr)}
+                    </div>
+                    <p className="mt-2 text-xs leading-relaxed text-emerald-100/90">
+                      Cash &amp; M-Pesa ({formatMoney(snapshot.available_cash_minor, curr)}) + eligible credit &minus;{" "}
+                      {formatMoney(snapshot.immediate_obligations_minor, curr)} bills due soon &minus;{" "}
+                      {formatMoney(snapshot.protected_reserves_minor, curr)} safety reserve.
+                    </p>
+                  </div>
+
+                  <div className="mt-4 grid grid-cols-2 gap-3">
+                    <div className="rounded-2xl border border-stone-200 bg-white p-4">
+                      <div className="text-xs font-medium text-stone-500">Money Received Today</div>
+                      <div className="mt-1 text-xl font-bold text-ink tabular-nums">
+                        {formatMoney(snapshot.today_received_minor, curr)}
+                      </div>
+                      <div className="mt-1 text-[11px] font-medium text-emerald-700">Cash &amp; M-Pesa combined</div>
+                    </div>
+                    <div className="rounded-2xl border border-stone-200 bg-white p-4">
+                      <div className="text-xs font-medium text-stone-500">Customers Owe You</div>
+                      <div className="mt-1 text-xl font-bold text-red-700 tabular-nums">
+                        {formatMoney(snapshot.outstanding_receivables_minor, curr)}
+                      </div>
+                      <div className="mt-1 text-[11px] font-medium text-red-600">
+                        {formatMoney(snapshot.overdue_receivables_minor, curr)} overdue
+                      </div>
+                    </div>
+                    <div className="rounded-2xl border border-stone-200 bg-white p-4">
+                      <div className="text-xs font-medium text-stone-500">Shop Profit (30 days)</div>
+                      <div className={`mt-1 text-xl font-bold tabular-nums ${snapshot.net_operating_result_minor >= 0 ? "text-ink" : "text-red-700"}`}>
+                        {formatMoney(snapshot.net_operating_result_minor, curr)}
+                      </div>
+                      <div className="mt-1 text-[11px] text-stone-500">After stock cost &amp; expenses</div>
+                    </div>
+                    <div className="rounded-2xl border border-stone-200 bg-white p-4">
+                      <div className="text-xs font-medium text-stone-500">Personal Withdrawals</div>
+                      <div className="mt-1 text-xl font-bold text-amber-800 tabular-nums">
+                        {formatMoney(snapshot.personal_withdrawals_minor, curr)}
+                      </div>
+                      <div className="mt-1 text-[11px] text-stone-500">Tracked separately from profit</div>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 flex items-center justify-between rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-950">
+                    <div>
+                      <span className="font-bold">Next Action:</span> {snapshot.top_action}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="py-10 text-center space-y-3">
+                  <div className="text-sm font-bold text-ink">Explore DukaPilot Live</div>
+                  <p className="text-xs text-stone-600">
+                    Step inside the live interactive shop workspace to see real balances, safe restocking budgets, and daily reports.
+                  </p>
+                  <button type="button" onClick={handleTryDemo} className="btn-primary text-xs">
+                    Open Live Demo Shop
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* The 4 Real Problems Solved */}
+      <section className="mx-auto max-w-6xl px-5 py-16 sm:px-6">
+        <div className="max-w-2xl">
+          <div className="text-xs font-bold uppercase tracking-widest text-forest">Why shop owners switch to DukaPilot</div>
+          <h2 className="mt-2 text-3xl font-extrabold tracking-tight text-ink">
+            Recording sales isn&apos;t enough. Knowing what to do with your money is what keeps a shop growing.
+          </h2>
+          <p className="mt-3 text-base text-stone-600">
+            Most shopkeepers work hard all day and still wonder at month-end where the profit went. DukaPilot solves the four connected money leaks that hurt independent retailers.
+          </p>
+        </div>
+
+        <div className="mt-10 grid gap-5 sm:grid-cols-2">
+          {PILLARS.map((p) => {
+            const Icon = p.icon;
+            return (
+              <div key={p.title} className="card p-6">
+                <div className="inline-flex rounded-2xl bg-forest-soft p-3 text-forest">
+                  <Icon className="h-5 w-5" />
+                </div>
+                <h3 className="mt-4 text-lg font-bold text-ink">{p.title}</h3>
+                <p className="mt-2 text-sm leading-relaxed text-stone-600">{p.desc}</p>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
