@@ -207,3 +207,108 @@ class CustomerPatch(BaseModel):
     notes: str | None = Field(default=None, max_length=500)
 
 
+class CreditSaleIn(BaseModel):
+    customer_id: str
+    amount_minor: int = Field(gt=0)
+    due_date: date
+    tx_date: date | None = None
+    product_id: str | None = None
+    quantity: int | None = Field(default=None, gt=0)
+    description: str = Field(default="Credit sale", max_length=500)
+    reference: str | None = Field(default=None, max_length=80)
+
+
+class CreditDisputeIn(BaseModel):
+    dispute_note: str = Field(min_length=2, max_length=500)
+    status: Literal["disputed", "unpaid", "partial"] = "disputed"
+
+
+class CustomerPaymentIn(BaseModel):
+    customer_id: str
+    amount_minor: int = Field(gt=0)
+    account_id: str
+    payment_method: Literal["cash", "mpesa", "bank", "other"] = "cash"
+    credit_sale_id: str | None = None
+    payment_date: date | None = None
+    mpesa_reference: str | None = Field(default=None, max_length=64)
+    notes: str = Field(default="Customer debt repayment", max_length=300)
+
+
+class ReminderIn(BaseModel):
+    channel: Literal["sms", "email", "in_app"] = "sms"
+    custom_message: str | None = Field(default=None, max_length=400)
+
+
+# ============================================================================
+# SUPPLIERS & PAYABLES
+# ============================================================================
+
+class SupplierIn(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    phone: str = Field(default="", max_length=40)
+    email: str = Field(default="", max_length=255)
+    category: str = Field(default="General Wholesale", max_length=80)
+    notes: str = Field(default="", max_length=500)
+
+
+class SupplierInvoiceIn(BaseModel):
+    supplier_id: str
+    amount_minor: int = Field(gt=0)
+    due_date: date
+    invoice_number: str = Field(min_length=1, max_length=80)
+    tx_date: date | None = None
+    product_id: str | None = None
+    quantity: int | None = Field(default=None, gt=0)
+    notes: str = Field(default="", max_length=500)
+
+
+class SupplierPaymentIn(BaseModel):
+    supplier_id: str
+    amount_minor: int = Field(gt=0)
+    account_id: str
+    payment_method: Literal["cash", "mpesa", "bank", "other"] = "mpesa"
+    supplier_invoice_id: str | None = None
+    payment_date: date | None = None
+    mpesa_reference: str | None = Field(default=None, max_length=64)
+    notes: str = Field(default="Supplier payment", max_length=300)
+
+
+# ============================================================================
+# INVENTORY & EXPENSES
+# ============================================================================
+
+class ProductIn(BaseModel):
+    name: str = Field(min_length=2, max_length=180)
+    sku: str = Field(default="", max_length=60)
+    barcode: str = Field(default="", max_length=80)
+    category: str = Field(default="General", max_length=80)
+    unit: str = Field(default="pcs", max_length=30)
+    purchase_cost_minor: int = Field(default=0, ge=0)
+    selling_price_minor: int = Field(default=0, ge=0)
+    quantity_on_hand: int = Field(default=0, ge=0)
+    low_stock_threshold: int = Field(default=5, ge=0)
+
+
+class ProductPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=180)
+    sku: str | None = Field(default=None, max_length=60)
+    barcode: str | None = Field(default=None, max_length=80)
+    category: str | None = Field(default=None, max_length=80)
+    unit: str | None = Field(default=None, max_length=30)
+    purchase_cost_minor: int | None = Field(default=None, ge=0)
+    selling_price_minor: int | None = Field(default=None, ge=0)
+    low_stock_threshold: int | None = Field(default=None, ge=0)
+    is_active: bool | None = None
+
+
+class StockMovementIn(BaseModel):
+    product_id: str
+    movement_type: Literal["purchase", "sale", "adjustment", "return_in", "return_out", "damaged", "transfer"]
+    quantity: int  # positive for increases, or signed for adjustment
+    unit_cost_minor: int | None = Field(default=None, ge=0)
+    supplier_id: str | None = None
+    payment_account_id: str | None = None
+    movement_date: date | None = None
+    notes: str = Field(default="", max_length=300)
+
+
