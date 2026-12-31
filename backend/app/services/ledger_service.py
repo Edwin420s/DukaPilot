@@ -203,3 +203,75 @@ def post_balanced_entry(
             detail="All journal accounts must use the entry currency.",
         )
 
+    entry = JournalEntry(
+        business_id=business_id,
+        reference=reference[:80],
+        description=description[:500],
+        entry_date=effective_date,
+        status="posted",
+        currency=currency,
+        source_type=source_type,
+        source_id=source_id,
+        reverses_entry_id=reverses_entry_id,
+        created_by=user_id,
+    )
+    entry.lines = [
+        JournalLine(
+            account_id=line["account_id"],
+            debit_minor=line.get("debit_minor", 0),
+            credit_minor=line.get("credit_minor", 0),
+            memo=(line.get("memo") or "")[:255],
+        )
+        for line in lines
+    ]
+    db.add(entry)
+    db.flush()
+
+    record_audit(
+        db,
+        business_id=business_id,
+        actor_user_id=user_id,
+        action="ledger.journal.posted",
+        resource_type="journal_entry",
+        resource_id=entry.id,
+        detail=f"reference={entry.reference}; source={source_type}; amount_minor={debit_total}",
+        resulting_state={"reference": entry.reference, "amount_minor": debit_total, "date": str(effective_date)},
+    )
+    enqueue_outbox(
+        db,
+        business_id=business_id,
+        event_type="ledger.journal.posted",
+        payload={"entry_id": entry.id, "amount_minor": debit_total, "source_type": source_type},
+    )
+
+    if commit:
+        db.commit()
+        db.refresh(entry)
+    return entry
+
+
+def post_journal_entry(db: Session, business_id: str, user_id: str, payload) -> JournalEntry:
+    """Backwards-compatible wrapper accepting a Pydantic or SimpleNamespace payload."""
+    lines = [
+        {
+            "account_id": line.account_id,
+            "debit_minor": line.debit_minor,
+            "credit_minor": line.credit_minor,
+            "memo": getattr(line, "memo", ""),
+        }
+        for line in payload.lines
+    ]
+    return post_balanced_entry(
+        db,
+        business_id=business_id,
+        user_id=user_id,
+        reference=payload.reference,
+        description=payload.description,
+        currency=payload.currency,
+        lines=lines,
+        entry_date=getattr(payload, "entry_date", None),
+        source_type="manual_journal",
+        commit=True,
+    )
+
+
