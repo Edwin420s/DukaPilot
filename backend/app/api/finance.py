@@ -94,3 +94,92 @@ def create_account(
     }
 
 
+@router.get("/businesses/{business_id}/overview")
+def business_overview(
+    business_id: str,
+    period_start: date | None = None,
+    period_end: date | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    require_permission(db, user, business_id, "business.view")
+    biz = db.get(Business, business_id)
+    return get_dashboard_overview(db, biz, period_start=period_start, period_end=period_end)
+
+
+@router.post("/businesses/{business_id}/transactions", status_code=201)
+def create_transaction(
+    business_id: str,
+    payload: TransactionIn,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    membership = require_permission(db, user, business_id, "transactions.create")
+    biz = db.get(Business, business_id)
+
+    payload_dict = payload.model_dump(mode="json")
+    cached = check_idempotency(db, business_id, "POST:/transactions", idempotency_key, payload_dict)
+    if cached is not None:
+        return cached
+
+    tx = record_business_transaction(
+        db,
+        business=biz,
+        user_id=user.id,
+        user_role=membership.role,
+        payload=payload,
+        commit=False,
+    )
+    out = serialize_transaction(db, tx)
+    store_idempotency(db, business_id, "POST:/transactions", idempotency_key, payload_dict, out, 201)
+    db.commit()
+    return out
+
+
+@router.get("/businesses/{business_id}/transactions")
+def list_transactions(
+    business_id: str,
+    tx_type: str | None = None,
+    payment_method: str | None = None,
+    status: str | None = None,
+    search: str | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    require_permission(db, user, business_id, "transactions.view")
+    q = db.query(BusinessTransaction).filter(BusinessTransaction.business_id == business_id)
+    if tx_type:
+        q = q.filter(BusinessTransaction.tx_type == tx_type)
+    if payment_method:
+        q = q.filter(BusinessTransaction.payment_method == payment_method)
+    if status:
+        q = q.filter(BusinessTransaction.status == status)
+    if start_date:
+        q = q.filter(BusinessTransaction.tx_date >= start_date)
+    if end_date:
+        q = q.filter(BusinessTransaction.tx_date <= end_date)
+    if search:
+        like = f"%{search.strip()}%"
+        q = q.filter(
+            (BusinessTransaction.description.ilike(like))
+            | (BusinessTransaction.reference.ilike(like))
+            | (BusinessTransaction.mpesa_reference.ilike(like))
+        )
+
+    total = q.count()
+    rows = q.order_by(BusinessTransaction.tx_date.desc(), BusinessTransaction.created_at.desc()).offset(offset).limit(limit).all()
+    items = []
+    for tx in rows:
+        item = serialize_transaction(db, tx)
+        atts = db.query(Attachment).filter_by(business_id=business_id, transaction_id=tx.id).all()
+        item["attachments"] = [serialize_attachment(a) for a in atts]
+        items.append(item)
+    return {"total": total, "limit": limit, "offset": offset, "items": items}
+
+
+@router.get("/businesses/{business_id}/transactions/{tx_id}")
