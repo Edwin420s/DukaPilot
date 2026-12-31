@@ -192,3 +192,84 @@ export default function OnboardingPage() {
                 </div>
               </div>
 
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="label-text">Currency</label>
+                  <select
+                    value={shop.currency}
+                    onChange={(e) => setShop({ ...shop, currency: e.target.value })}
+                    className="input-field"
+                  >
+                    <option value="KES">KES — Kenyan Shilling</option>
+                    <option value="UGX">UGX — Ugandan Shilling</option>
+                    <option value="TZS">TZS — Tanzanian Shilling</option>
+                    <option value="RWF">RWF — Rwandan Franc</option>
+                    <option value="USD">USD — US Dollar</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="label-text">Shop Phone (optional)</label>
+                  <input
+                    type="text"
+                    value={shop.phone}
+                    onChange={(e) => setShop({ ...shop, phone: e.target.value })}
+                    placeholder="+254 7..."
+                    className="input-field"
+                  />
+                </div>
+              </div>
+
+              {error && <div className="rounded-xl bg-red-50 px-4 py-2 text-sm text-red-700">{error}</div>}
+              <button type="submit" disabled={loading} className="btn-primary w-full py-3">
+                {loading ? "Creating shop..." : "Next: Enter Starting Cash & M-Pesa"}
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </form>
+          )}
+
+          {step === 2 && (
+            <form onSubmit={handleStep2} className="space-y-4">
+              <h1 className="text-2xl font-extrabold text-ink">How much money is in your shop right now?</h1>
+              <p className="text-sm text-stone-600">
+                Entering your current starting balances makes your Cash &amp; Safe-to-Spend numbers accurate from day one. (Leave blank if starting from 0.)
+              </p>
+
+              <div>
+                <label className="label-text">Cash Box Balance ({shop.currency})</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={openingCash}
+                  onChange={(e) => setOpeningCash(e.target.value)}
+                  placeholder="e.g. 15000"
+                  className="input-field text-lg font-bold tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label className="label-text">M-Pesa Business Till Balance ({shop.currency})</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={openingMpesa}
+                  onChange={(e) => setOpeningMpesa(e.target.value)}
+                  placeholder="e.g. 25000"
+                  className="input-field text-lg font-bold tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label className="label-text">Business Bank Balance ({shop.currency})</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={openingBank}
+                  onChange={(e) => setOpeningBank(e.target.value)}
+                  placeholder="e.g. 50000"
+                  className="input-field text-lg font-bold tabular-nums"
+                />
+              </div>
+
