@@ -182,3 +182,137 @@ export default function InventoryPage() {
         </div>
       )}
 
+      {/* Filter Tabs */}
+      <div className="inline-flex flex-wrap rounded-xl border border-stone-200 bg-white p-1">
+        {[
+          { id: "all", label: `All Products (${allProducts.length})` },
+          { id: "low", label: `Low Stock (${summary?.low_stock_count || 0})` },
+          { id: "slow", label: `Slow Moving (${summary?.slow_moving_count || 0})` },
+          { id: "movements", label: `Stock History (${movements.length})` },
+        ].map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setTab(item.id)}
+            className={`rounded-lg px-3.5 py-2 text-xs font-bold transition ${
+              tab === item.id ? "bg-forest text-white" : "text-stone-600 hover:text-ink"
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === "movements" ? (
+        <div className="card overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-stone-200 bg-paper text-xs uppercase text-stone-500">
+                <tr>
+                  <th className="px-5 py-3">Date</th>
+                  <th className="px-5 py-3">Product</th>
+                  <th className="px-5 py-3">Movement</th>
+                  <th className="px-5 py-3 text-right">Change</th>
+                  <th className="px-5 py-3 text-right">Stock After</th>
+                  <th className="px-5 py-3">Notes</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {movements.map((mv) => (
+                  <tr key={mv.id}>
+                    <td className="px-5 py-3 text-xs text-stone-500">{mv.movement_date}</td>
+                    <td className="px-5 py-3 font-semibold text-ink">{mv.product_name}</td>
+                    <td className="px-5 py-3 capitalize text-xs font-semibold text-stone-700">{mv.movement_type.replace("_", " ")}</td>
+                    <td className={`px-5 py-3 text-right font-bold tabular-nums ${mv.quantity_delta >= 0 ? "text-emerald-700" : "text-red-700"}`}>
+                      {mv.quantity_delta >= 0 ? `+${mv.quantity_delta}` : mv.quantity_delta}
+                    </td>
+                    <td className="px-5 py-3 text-right font-semibold tabular-nums">{mv.balance_after}</td>
+                    <td className="px-5 py-3 text-xs text-stone-500">{mv.notes || "-"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : visibleProducts.length === 0 && !loading ? (
+        <EmptyState
+          icon={Package}
+          title={tab === "all" ? "No products in your catalogue yet" : "No items match this filter"}
+          description={tab === "all" ? "Add your top-selling items with buying cost and selling price to see true margins and stock valuation." : "Your stock looks clear under this category."}
+          actionLabel={tab === "all" ? "Add First Product" : undefined}
+          onAction={tab === "all" ? () => setAddOpen(true) : undefined}
+        />
+      ) : (
+        <div className="card overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-stone-200 bg-paper text-xs uppercase text-stone-500">
+                <tr>
+                  <th className="px-5 py-3">Product</th>
+                  <th className="px-5 py-3 text-right">Avg Cost</th>
+                  <th className="px-5 py-3 text-right">Sell Price</th>
+                  <th className="px-5 py-3 text-right">Margin</th>
+                  <th className="px-5 py-3 text-right">On Hand</th>
+                  <th className="px-5 py-3 text-right">Stock Value</th>
+                  <th className="px-5 py-3">Health</th>
+                  <th className="px-5 py-3 text-right">Adjust</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {visibleProducts.map((p) => (
+                  <tr key={p.id} className="hover:bg-stone-50/70">
+                    <td className="px-5 py-3.5">
+                      <div className="font-bold text-ink">{p.name}</div>
+                      <div className="text-xs text-stone-500">{p.category} {p.sku ? `· SKU ${p.sku}` : ""}</div>
+                    </td>
+                    <td className="px-5 py-3.5 text-right tabular-nums text-stone-600">{formatMoney(p.purchase_cost_minor, curr)}</td>
+                    <td className="px-5 py-3.5 text-right font-semibold tabular-nums text-ink">{formatMoney(p.selling_price_minor, curr)}</td>
+                    <td className="px-5 py-3.5 text-right text-xs font-bold text-forest tabular-nums">{p.margin_pct}%</td>
+                    <td className="px-5 py-3.5 text-right font-extrabold tabular-nums">
+                      {p.quantity_on_hand} <span className="text-xs font-normal text-stone-500">{p.unit}</span>
+                    </td>
+                    <td className="px-5 py-3.5 text-right font-semibold tabular-nums">{formatMoney(p.stock_value_minor, curr)}</td>
+                    <td className="px-5 py-3.5">
+                      {p.is_low_stock ? (
+                        <StatusBadge status="low_stock" />
+                      ) : p.is_slow_moving ? (
+                        <StatusBadge status="slow_moving" />
+                      ) : (
+                        <StatusBadge status="healthy" />
+                      )}
+                    </td>
+                    <td className="px-5 py-3.5 text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditProduct(p)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-stone-200 px-2.5 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+                          title="Edit Product Details"
+                        >
+                          <Pencil className="h-3.5 w-3.5" /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMvTarget(p);
+                            setMvForm({
+                              movement_type: "purchase",
+                              quantity: "10",
+                              unit_cost: String(p.purchase_cost_minor / 100),
+                              notes: "",
+                            });
+                          }}
+                          className="rounded-lg border border-stone-200 px-2.5 py-1.5 text-xs font-bold text-forest hover:bg-forest-soft"
+                        >
+                          Update Stock
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
