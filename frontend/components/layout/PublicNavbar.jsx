@@ -56,3 +56,71 @@ export default function PublicNavbar() {
           ))}
         </nav>
 
+        <div className="hidden items-center gap-2.5 md:flex">
+          {user ? (
+            <Link href="/app" className="btn-primary">
+              Open My Shop
+            </Link>
+          ) : (
+            <>
+              <button type="button" onClick={handleDemo} disabled={loadingDemo} className="btn-secondary">
+                {loadingDemo ? "Opening Demo..." : "Try Demo Shop"}
+              </button>
+              <Link href="/login" className="px-3 py-2 text-sm font-semibold text-stone-700 hover:text-forest">
+                Sign In
+              </Link>
+              <Link href="/register" className="btn-primary">
+                Start Free
+              </Link>
+            </>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setMenuOpen((v) => !v)}
+          className="rounded-xl p-2 text-stone-700 hover:bg-stone-100 md:hidden"
+          aria-label="Menu"
+        >
+          {menuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+        </button>
+      </div>
+
+      {menuOpen && (
+        <div className="border-t border-stone-200 bg-white px-5 py-4 md:hidden">
+          <div className="flex flex-col gap-2">
+            {LINKS.map((l) => (
+              <Link
+                key={l.href}
+                href={l.href}
+                onClick={() => setMenuOpen(false)}
+                className="rounded-xl px-3 py-2.5 text-sm font-medium text-stone-700 hover:bg-stone-100"
+              >
+                {l.label}
+              </Link>
+            ))}
+            <div className="mt-3 flex flex-col gap-2 border-t border-stone-200 pt-3">
+              {user ? (
+                <Link href="/app" onClick={() => setMenuOpen(false)} className="btn-primary w-full">
+                  Open My Shop
+                </Link>
+              ) : (
+                <>
+                  <button type="button" onClick={handleDemo} disabled={loadingDemo} className="btn-secondary w-full">
+                    {loadingDemo ? "Opening Demo..." : "Try Live Demo Shop"}
+                  </button>
+                  <Link href="/login" onClick={() => setMenuOpen(false)} className="btn-secondary w-full">
+                    Sign In
+                  </Link>
+                  <Link href="/register" onClick={() => setMenuOpen(false)} className="btn-primary w-full">
+                    Start Free — Set Up Your Shop
+                  </Link>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </header>
+  );
+}
