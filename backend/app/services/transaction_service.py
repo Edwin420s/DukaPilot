@@ -130,11 +130,11 @@ def record_business_transaction(
     stock_delta_pending: tuple[str, int, int | None] | None = None
 
     if payload.product_id:
-        product = (
-            db.query(Product)
-            .filter(Product.id == payload.product_id, Product.business_id == business.id)
-            .first()
-        )
+        prod_q = db.query(Product).filter(Product.id == payload.product_id, Product.business_id == business.id)
+        bind = db.get_bind()
+        if bind is not None and bind.dialect.name == "postgresql":
+            prod_q = prod_q.with_for_update()
+        product = prod_q.first()
         if not product:
             raise HTTPException(status_code=404, detail="Selected product was not found.")
 

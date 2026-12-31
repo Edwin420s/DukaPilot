@@ -1,7 +1,7 @@
 from datetime import date, datetime, timedelta, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import func
+from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
 from app.models.entities import Business, Product, StockMovement, Supplier
@@ -49,33 +49,61 @@ def apply_stock_change(
     movement_date: date | None = None,
     notes: str = "",
 ) -> tuple[StockMovement, int]:
-    """Updates product quantity & weighted-average cost; returns (StockMovement, cost_of_movement_minor)."""
+    """Updates product quantity & weighted-average cost atomically to prevent concurrent oversells or lost updates."""
     eff_date = movement_date or datetime.now(timezone.utc).date()
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        # Row-level lock on PostgreSQL serializes concurrent cashiers & restocks before reading cost/qty
+        product = (
+            db.query(Product)
+            .filter(Product.id == product.id, Product.business_id == business.id)
+            .with_for_update()
+            .one()
+        )
+    else:
+        db.refresh(product)
+
     old_qty = product.quantity_on_hand
     old_cost = product.purchase_cost_minor
-    new_qty = old_qty + quantity_delta
-
-    if new_qty < 0 and not business.allow_negative_stock:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Not enough stock for '{product.name}'. Available: {old_qty} {product.unit}, requested reduction: {abs(quantity_delta)}.",
-        )
 
     if quantity_delta > 0 and movement_type in ("purchase", "opening", "return_in"):
         in_cost = unit_cost_minor if unit_cost_minor is not None else old_cost
+        new_cost = old_cost
         if movement_type == "purchase" and in_cost > 0:
             base_qty = max(old_qty, 0)
             total_qty = base_qty + quantity_delta
             if total_qty > 0:
-                weighted_avg = ((base_qty * old_cost) + (quantity_delta * in_cost)) // total_qty
-                product.purchase_cost_minor = weighted_avg
+                new_cost = ((base_qty * old_cost) + (quantity_delta * in_cost)) // total_qty
         elif old_cost == 0 and in_cost > 0:
-            product.purchase_cost_minor = in_cost
+            new_cost = in_cost
         effective_unit_cost = in_cost
+        db.execute(
+            update(Product)
+            .where(Product.id == product.id, Product.business_id == business.id)
+            .values(
+                quantity_on_hand=Product.quantity_on_hand + quantity_delta,
+                purchase_cost_minor=new_cost,
+            )
+        )
     else:
         effective_unit_cost = unit_cost_minor if (unit_cost_minor is not None and unit_cost_minor > 0) else old_cost
+        stmt = (
+            update(Product)
+            .where(Product.id == product.id, Product.business_id == business.id)
+            .values(quantity_on_hand=Product.quantity_on_hand + quantity_delta)
+        )
+        if quantity_delta < 0 and not business.allow_negative_stock:
+            stmt = stmt.where(Product.quantity_on_hand + quantity_delta >= 0)
+        res = db.execute(stmt)
+        if res.rowcount == 0:
+            db.refresh(product)
+            raise HTTPException(
+                status_code=422,
+                detail=f"Not enough stock for '{product.name}'. Available: {product.quantity_on_hand} {product.unit}, requested reduction: {abs(quantity_delta)}.",
+            )
 
-    product.quantity_on_hand = new_qty
+    db.refresh(product)
+    new_qty = product.quantity_on_hand
     total_cost = abs(quantity_delta) * effective_unit_cost
 
     mv = StockMovement(
