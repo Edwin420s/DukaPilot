@@ -316,3 +316,58 @@ export default function InventoryPage() {
         </div>
       )}
 
+      {/* Add Product Modal */}
+      <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add Product to Inventory">
+        <form onSubmit={handleAddProduct} className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label-text">Product Name</label>
+              <input required type="text" value={pForm.name} onChange={(e) => setPForm({ ...pForm, name: e.target.value })} placeholder="e.g. Pembe Maize Flour 2kg" className="input-field" />
+            </div>
+            <div>
+              <label className="label-text">Category</label>
+              <input type="text" value={pForm.category} onChange={(e) => setPForm({ ...pForm, category: e.target.value })} className="input-field" />
+            </div>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div>
+              <label className="label-text">SKU (optional)</label>
+              <input type="text" value={pForm.sku} onChange={(e) => setPForm({ ...pForm, sku: e.target.value })} className="input-field" />
+            </div>
+            <div>
+              <label className="label-text">Barcode (optional)</label>
+              <input type="text" value={pForm.barcode} onChange={(e) => setPForm({ ...pForm, barcode: e.target.value })} className="input-field" />
+            </div>
+            <div>
+              <label className="label-text">Unit</label>
+              <input type="text" value={pForm.unit} onChange={(e) => setPForm({ ...pForm, unit: e.target.value })} placeholder="pcs / kg / btl" className="input-field" />
+            </div>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label-text">Buying Cost ({curr})</label>
+              <input required type="number" step="0.01" min="0" value={pForm.purchase_cost} onChange={(e) => setPForm({ ...pForm, purchase_cost: e.target.value })} className="input-field tabular-nums" />
+            </div>
+            <div>
+              <label className="label-text">Selling Price ({curr})</label>
+              <input required type="number" step="0.01" min="0" value={pForm.selling_price} onChange={(e) => setPForm({ ...pForm, selling_price: e.target.value })} className="input-field tabular-nums" />
+            </div>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label-text">Current Quantity on Hand</label>
+              <input type="number" min="0" value={pForm.quantity} onChange={(e) => setPForm({ ...pForm, quantity: e.target.value })} className="input-field tabular-nums" />
+            </div>
+            <div>
+              <label className="label-text">Low-Stock Alert Threshold</label>
+              <input type="number" min="0" value={pForm.low_stock_threshold} onChange={(e) => setPForm({ ...pForm, low_stock_threshold: e.target.value })} className="input-field tabular-nums" />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setAddOpen(false)} className="btn-secondary">Cancel</button>
+            <button type="submit" className="btn-primary">Add Product</button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Stock Movement Modal */}
