@@ -89,3 +89,78 @@ export default function QuickRecordModal() {
     if (!quickRecordOpen || !activeBusinessId) return;
     let alive = true;
 
+    async function loadLookups() {
+      if (effectiveOnline) {
+        try {
+          const [a, p, c, s, e] = await Promise.all([
+            apiRequest(`/businesses/${activeBusinessId}/accounts?payment_only=true`),
+            apiRequest(`/businesses/${activeBusinessId}/products`),
+            apiRequest(`/businesses/${activeBusinessId}/customers`),
+            apiRequest(`/businesses/${activeBusinessId}/suppliers`),
+            apiRequest(`/businesses/${activeBusinessId}/expense-categories`),
+          ]);
+          if (!alive) return;
+          setAccounts(a);
+          setProducts(p);
+          setCustomers(c);
+          setSuppliers(s);
+          setExpCats(e);
+          if (a.length > 0 && !accountId) setAccountId(a[0].id);
+          if (a.length > 1 && !counterAccountId) setCounterAccountId(a[1].id);
+          if (e.length > 0 && !expenseCategoryId) setExpenseCategoryId(e[0].id);
+          await Promise.all([
+            cacheBusinessData(activeBusinessId, "accounts", a),
+            cacheBusinessData(activeBusinessId, "products", p),
+            cacheBusinessData(activeBusinessId, "customers", c),
+            cacheBusinessData(activeBusinessId, "suppliers", s),
+            cacheBusinessData(activeBusinessId, "expCats", e),
+          ]);
+          return;
+        } catch {
+          // fallback to IndexedDB cache
+        }
+      }
+      const [a, p, c, s, e] = await Promise.all([
+        readCachedBusinessData(activeBusinessId, "accounts"),
+        readCachedBusinessData(activeBusinessId, "products"),
+        readCachedBusinessData(activeBusinessId, "customers"),
+        readCachedBusinessData(activeBusinessId, "suppliers"),
+        readCachedBusinessData(activeBusinessId, "expCats"),
+      ]);
+      if (!alive) return;
+      if (a) { setAccounts(a); if (!accountId && a[0]) setAccountId(a[0].id); }
+      if (p) setProducts(p);
+      if (c) setCustomers(c);
+      if (s) setSuppliers(s);
+      if (e) { setExpCats(e); if (!expenseCategoryId && e[0]) setExpenseCategoryId(e[0].id); }
+    }
+
+    loadLookups();
+    return () => { alive = false; };
+  }, [quickRecordOpen, activeBusinessId, effectiveOnline]);
+
+  // Auto-calculate amount when product & quantity selected
+  useEffect(() => {
+    if (!productId) return;
+    const prod = products.find((p) => p.id === productId);
+    if (!prod) return;
+    const q = Math.max(1, parseInt(quantity || "1", 10) || 1);
+    const unitMinor = txType === "stock_purchase" ? prod.purchase_cost_minor : prod.selling_price_minor;
+    if (unitMinor > 0) {
+      const total = (unitMinor * q) / 100;
+      setAmount(String(total));
+    }
+  }, [productId, quantity, txType, products]);
+
+  // Auto-select matching payment account when payment method changes
+  useEffect(() => {
+    if (!accounts.length) return;
+    const wanted = paymentMethod === "mpesa" ? "mobile_money" : paymentMethod === "bank" ? "bank" : "cash";
+    const match = accounts.find((a) => a.account_type === wanted);
+    if (match) setAccountId(match.id);
+  }, [paymentMethod, accounts]);
+
+  const activeMeta = RECORD_TYPES.find((r) => r.id === txType) || RECORD_TYPES[0];
+  const currency = activeBusiness?.currency || "KES";
+  const amountMinor = parseMajorToMinor(amount);
+
