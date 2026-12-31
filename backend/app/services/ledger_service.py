@@ -275,3 +275,143 @@ def post_journal_entry(db: Session, business_id: str, user_id: str, payload) -> 
     )
 
 
+def reverse_journal_entry(
+    db: Session,
+    *,
+    business_id: str,
+    user_id: str,
+    entry_id: str,
+    reason: str,
+    commit: bool = True,
+) -> JournalEntry:
+    """Immutable reversal: never deletes or edits a posted entry; posts exact mirror lines."""
+    original = (
+        db.query(JournalEntry)
+        .filter(JournalEntry.id == entry_id, JournalEntry.business_id == business_id)
+        .first()
+    )
+    if not original:
+        raise HTTPException(status_code=404, detail="Journal entry not found.")
+    if original.status == "reversed":
+        raise HTTPException(status_code=409, detail="This entry has already been reversed.")
+    if original.reverses_entry_id is not None:
+        raise HTTPException(status_code=422, detail="A reversal entry cannot itself be reversed.")
+
+    mirror_lines = [
+        {
+            "account_id": ln.account_id,
+            "debit_minor": ln.credit_minor,
+            "credit_minor": ln.debit_minor,
+            "memo": f"Reversal: {ln.memo}"[:255],
+        }
+        for ln in original.lines
+    ]
+    reversal = post_balanced_entry(
+        db,
+        business_id=business_id,
+        user_id=user_id,
+        reference=f"REV-{original.reference}"[:80],
+        description=f"Reversal of {original.reference}: {reason}"[:500],
+        currency=original.currency,
+        lines=mirror_lines,
+        entry_date=datetime.now(timezone.utc).date(),
+        source_type="reversal",
+        source_id=original.id,
+        reverses_entry_id=original.id,
+        commit=False,
+    )
+    original.status = "reversed"
+    original.reversed_by_entry_id = reversal.id
+    original.reversal_reason = reason[:400]
+
+    record_audit(
+        db,
+        business_id=business_id,
+        actor_user_id=user_id,
+        action="ledger.journal.reversed",
+        resource_type="journal_entry",
+        resource_id=original.id,
+        detail=f"reversed_by={reversal.id}; reason={reason}",
+        previous_state={"status": "posted"},
+        resulting_state={"status": "reversed", "reversed_by_entry_id": reversal.id},
+    )
+
+    if commit:
+        db.commit()
+        db.refresh(reversal)
+    return reversal
+
+
+def post_opening_balances(
+    db: Session,
+    *,
+    business: Business,
+    user_id: str,
+    balances: list[dict],
+    as_of_date: date | None = None,
+) -> JournalEntry | None:
+    """Posts balanced opening balances against Owner Capital (3000)."""
+    effective_date = as_of_date or datetime.now(timezone.utc).date()
+    capital_acc = get_system_account(db, business.id, "3000")
+    lines: list[dict] = []
+    net_capital_credit = 0
+
+    for item in balances:
+        amt = int(item["amount_minor"])
+        if amt <= 0:
+            continue
+        acc = (
+            db.query(FinancialAccount)
+            .filter(FinancialAccount.id == item["account_id"], FinancialAccount.business_id == business.id)
+            .first()
+        )
+        if not acc:
+            raise HTTPException(status_code=404, detail="Financial account not found.")
+        if acc.id == capital_acc.id:
+            continue
+        acc.opening_balance_minor += amt
+        if acc.normal_balance == "debit":
+            lines.append({"account_id": acc.id, "debit_minor": amt, "credit_minor": 0, "memo": "Opening balance"})
+            net_capital_credit += amt
+        else:
+            lines.append({"account_id": acc.id, "debit_minor": 0, "credit_minor": amt, "memo": "Opening balance"})
+            net_capital_credit -= amt
+
+    if not lines:
+        business.opening_balances_configured = True
+        db.commit()
+        return None
+
+    if net_capital_credit > 0:
+        lines.append({
+            "account_id": capital_acc.id,
+            "debit_minor": 0,
+            "credit_minor": net_capital_credit,
+            "memo": "Opening Owner Capital",
+        })
+    elif net_capital_credit < 0:
+        lines.append({
+            "account_id": capital_acc.id,
+            "debit_minor": abs(net_capital_credit),
+            "credit_minor": 0,
+            "memo": "Opening Owner Capital offset",
+        })
+
+    entry = post_balanced_entry(
+        db,
+        business_id=business.id,
+        user_id=user_id,
+        reference=f"OPEN-{effective_date.isoformat()}",
+        description="Opening financial balances",
+        currency=business.currency,
+        lines=lines,
+        entry_date=effective_date,
+        source_type="opening_balance",
+        commit=False,
+    )
+    business.opening_balances_configured = True
+    db.commit()
+    db.refresh(entry)
+    return entry
+
+
