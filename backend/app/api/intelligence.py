@@ -70,3 +70,79 @@ def analytics_working_capital(business_id: str, db: Session = Depends(get_db), u
 
 
 @router.get("/businesses/{business_id}/analytics/credit-risk")
+def analytics_credit_risk(business_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    require_permission(db, user, business_id, "analytics.view")
+    biz = db.get(Business, business_id)
+    return get_credit_risk_analytics(db, biz)
+
+
+@router.get("/businesses/{business_id}/insights")
+@router.get("/businesses/{business_id}/ai/recommendations")
+def list_insights_and_recommendations(
+    business_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    require_permission(db, user, business_id, "business.view")
+    biz = db.get(Business, business_id)
+    return refresh_and_list_recommendations(db, biz)
+
+
+@router.patch("/businesses/{business_id}/ai/recommendations/{rec_id}")
+def update_recommendation(
+    business_id: str,
+    rec_id: str,
+    payload: RecommendationPatch,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    require_permission(db, user, business_id, "business.view")
+    rec = db.query(Recommendation).filter_by(id=rec_id, business_id=business_id).first()
+    if not rec:
+        raise HTTPException(status_code=404, detail="Recommendation not found.")
+    rec.status = payload.status
+    db.commit()
+    db.refresh(rec)
+    return serialize_recommendation(rec)
+
+
+@router.post("/businesses/{business_id}/ai/ask")
+def ai_ask(
+    business_id: str,
+    payload: AiAskIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    require_permission(db, user, business_id, "ai.ask")
+    biz = db.get(Business, business_id)
+    return ask_business_assistant(
+        db,
+        business=biz,
+        user_id=user.id,
+        question=payload.question,
+        language=payload.language,
+    )
+
+
+@router.get("/businesses/{business_id}/ai/history")
+def ai_history(business_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    require_permission(db, user, business_id, "ai.ask")
+    runs = (
+        db.query(ModelRun)
+        .filter_by(business_id=business_id)
+        .order_by(ModelRun.created_at.desc())
+        .limit(20)
+        .all()
+    )
+    return [
+        {
+            "id": r.id,
+            "provider": r.provider,
+            "question": r.question,
+            "answer": r.response_summary,
+            "status": r.status,
+            "latency_ms": r.latency_ms,
+            "created_at": r.created_at.isoformat(),
+        }
+        for r in runs
+    ]
