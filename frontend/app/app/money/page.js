@@ -508,3 +508,78 @@ export default function MoneyPage() {
         )}
       </Modal>
 
+      {/* Log M-Pesa Reference Modal */}
+      <Modal open={mpesaModal} onClose={() => setMpesaModal(false)} title="Log M-Pesa Transaction">
+        <form onSubmit={handleAddMpesa} className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label-text">M-Pesa Code</label>
+              <input required type="text" value={mpesaForm.mpesa_receipt} onChange={(e) => setMpesaForm({ ...mpesaForm, mpesa_receipt: e.target.value })} placeholder="e.g. SJQ82K1L9P" className="input-field uppercase" />
+            </div>
+            <div>
+              <label className="label-text">Amount ({curr})</label>
+              <input required type="number" step="0.01" min="1" value={mpesaForm.amount} onChange={(e) => setMpesaForm({ ...mpesaForm, amount: e.target.value })} className="input-field tabular-nums" />
+            </div>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label-text">Customer Name (optional)</label>
+              <input type="text" value={mpesaForm.payer_name} onChange={(e) => setMpesaForm({ ...mpesaForm, payer_name: e.target.value })} className="input-field" />
+            </div>
+            <div>
+              <label className="label-text">Phone Number (optional)</label>
+              <input type="text" value={mpesaForm.phone_number} onChange={(e) => setMpesaForm({ ...mpesaForm, phone_number: e.target.value })} className="input-field" />
+            </div>
+          </div>
+          <div>
+            <label className="label-text">Verification Level</label>
+            <select value={mpesaForm.verification_status} onChange={(e) => setMpesaForm({ ...mpesaForm, verification_status: e.target.value })} className="input-field">
+              <option value="manually_recorded">Manually Recorded (typed code only)</option>
+              <option value="customer_confirmed">Customer Confirmed (SMS seen on phone)</option>
+            </select>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setMpesaModal(false)} className="btn-secondary">Cancel</button>
+            <button type="submit" className="btn-primary">Save M-Pesa Record</button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Set Opening Balances Modal */}
+      <Modal
+        open={openingOpen}
+        onClose={() => setOpeningOpen(false)}
+        title="Set Starting Cash & Bank Balances"
+        subtitle="Post starting cash on hand, M-Pesa float, or bank balances against Opening Equity. Never counted as sales."
+      >
+        <form onSubmit={handleSaveOpeningBalances} className="space-y-4">
+          <div className="space-y-3">
+            {accounts.map((acc) => (
+              <div key={acc.id} className="flex items-center justify-between gap-4 rounded-xl border border-stone-200 bg-paper px-4 py-3">
+                <div>
+                  <div className="text-sm font-bold text-ink">{acc.name}</div>
+                  <div className="text-xs text-stone-500">Current: {formatMoney(acc.balance_minor, curr)}</div>
+                </div>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder={`Add opening (${curr})`}
+                  value={openingMap[acc.id] || ""}
+                  onChange={(e) => setOpeningMap((prev) => ({ ...prev, [acc.id]: e.target.value }))}
+                  className="input-field w-40 text-right font-bold tabular-nums"
+                />
+              </div>
+            ))}
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setOpeningOpen(false)} className="btn-secondary">Cancel</button>
+            <button type="submit" disabled={savingOpening} className="btn-primary">
+              {savingOpening ? "Posting..." : "Post Opening Balances"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}
