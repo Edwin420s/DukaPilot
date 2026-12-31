@@ -104,3 +104,102 @@ def seed_default_coa_and_categories(db: Session, business: Business) -> dict[str
     return by_code
 
 
+def get_system_account(db: Session, business_id: str, code: str) -> FinancialAccount:
+    acc = db.query(FinancialAccount).filter_by(business_id=business_id, code=code).first()
+    if not acc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Required accounting ledger account ({code}) is missing for this business.",
+        )
+    return acc
+
+
+def check_accounting_period_open(db: Session, business_id: str, target_date: date) -> None:
+    closed = (
+        db.query(AccountingPeriod)
+        .filter(
+            AccountingPeriod.business_id == business_id,
+            AccountingPeriod.status == "closed",
+            AccountingPeriod.start_date <= target_date,
+            AccountingPeriod.end_date >= target_date,
+        )
+        .first()
+    )
+    if closed:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Accounting period '{closed.name}' ({closed.start_date} to {closed.end_date}) is closed. Reopen it before posting to this date.",
+        )
+
+
+def post_balanced_entry(
+    db: Session,
+    *,
+    business_id: str,
+    user_id: str,
+    reference: str,
+    description: str,
+    currency: str,
+    lines: list[dict],
+    entry_date: date | None = None,
+    source_type: str = "manual_journal",
+    source_id: str | None = None,
+    reverses_entry_id: str | None = None,
+    commit: bool = True,
+) -> JournalEntry:
+    """Core immutable double-entry posting engine.
+
+    Enforces:
+    - Integer minor units only (never floats)
+    - Sum(debits) == Sum(credits) and > 0
+    - Every line has strictly one non-zero side (debit XOR credit)
+    - All accounts belong to the same business_id and currency
+    - Entry date is not in a closed accounting period
+    - Append-only AuditEvent + OutboxEvent created in the same database transaction
+    """
+    if not lines or len(lines) < 2:
+        raise HTTPException(status_code=422, detail="A journal entry requires at least two lines.")
+
+    effective_date = entry_date or datetime.now(timezone.utc).date()
+    check_accounting_period_open(db, business_id, effective_date)
+
+    debit_total = 0
+    credit_total = 0
+    for line in lines:
+        d = line.get("debit_minor", 0)
+        c = line.get("credit_minor", 0)
+        if not isinstance(d, int) or not isinstance(c, int) or isinstance(d, bool) or isinstance(c, bool):
+            raise HTTPException(status_code=422, detail="Monetary amounts must be integer minor units.")
+        if d < 0 or c < 0:
+            raise HTTPException(status_code=422, detail="Debit and credit amounts cannot be negative.")
+        if (d > 0 and c > 0) or (d == 0 and c == 0):
+            raise HTTPException(status_code=422, detail="Each journal line must contain either a debit or a credit.")
+        debit_total += d
+        credit_total += c
+
+    if debit_total <= 0 or debit_total != credit_total:
+        raise HTTPException(
+            status_code=422,
+            detail="Journal entry must have equal, positive debit and credit totals.",
+        )
+
+    account_ids = {line["account_id"] for line in lines}
+    accounts = (
+        db.query(FinancialAccount)
+        .filter(
+            FinancialAccount.business_id == business_id,
+            FinancialAccount.id.in_(account_ids),
+        )
+        .all()
+    )
+    if len(accounts) != len(account_ids):
+        raise HTTPException(
+            status_code=422,
+            detail="One or more accounts do not belong to this business.",
+        )
+    if any(acc.currency != currency for acc in accounts):
+        raise HTTPException(
+            status_code=422,
+            detail="All journal accounts must use the entry currency.",
+        )
+
