@@ -219,3 +219,112 @@ def ensure_demo_data(db: Session) -> dict:
             commit=True,
         )
 
+    nwd = suppliers["Nairobi Wholesale Distributors"]
+    rvd = suppliers["Rift Valley Dairy Co-op"]
+    kgw = suppliers["Kilimani General Wholesalers"]
+
+    # 5. Stock purchases (from multiple suppliers for price comparison + supplier invoices due soon!)
+    _tx(
+        tx_type="stock_purchase",
+        amount_minor=14000 * 15,
+        tx_date=today - timedelta(days=12),
+        payment_method="mpesa",
+        account_id=mpesa_acc.id,
+        supplier_id=nwd.id,
+        product_id=products["Jogoo Maize Flour 2kg"].id,
+        quantity=15,
+        unit_cost_minor=14000,
+        mpesa_reference="SJL41A9K2P",
+        description="Restocked 15 pkts Jogoo Maize Flour (Nairobi Wholesale)",
+    )
+    _tx(
+        tx_type="stock_purchase",
+        amount_minor=14800 * 10,
+        tx_date=today - timedelta(days=9),
+        payment_method="credit",
+        supplier_id=kgw.id,
+        product_id=products["Jogoo Maize Flour 2kg"].id,
+        quantity=10,
+        unit_cost_minor=14800,
+        due_date=today + timedelta(days=3),
+        invoice_number="KGW-2026-881",
+        description="Credit restock: 10 pkts Jogoo Maize Flour",
+    )
+    _tx(
+        tx_type="stock_purchase",
+        amount_minor=28000 * 12,
+        tx_date=today - timedelta(days=8),
+        payment_method="credit",
+        supplier_id=nwd.id,
+        product_id=products["Fresh Fry Cooking Oil 1L"].id,
+        quantity=12,
+        unit_cost_minor=28000,
+        due_date=today + timedelta(days=4),
+        invoice_number="NWD-2026-442",
+        description="Credit restock: 12 btls Cooking Oil 1L",
+    )
+    _tx(
+        tx_type="stock_purchase",
+        amount_minor=5400 * 30,
+        tx_date=today - timedelta(days=5),
+        payment_method="credit",
+        supplier_id=rvd.id,
+        product_id=products["Brookside Fresh Milk 500ml"].id,
+        quantity=30,
+        unit_cost_minor=5400,
+        due_date=today - timedelta(days=1),  # Overdue supplier bill!
+        invoice_number="RVD-2026-190",
+        description="Milk crate delivery — 30 pkts",
+    )
+    # Partial payment to NWD
+    _tx(
+        tx_type="supplier_payment",
+        amount_minor=150000,
+        tx_date=today - timedelta(days=3),
+        payment_method="mpesa",
+        account_id=mpesa_acc.id,
+        supplier_id=nwd.id,
+        mpesa_reference="SJM77X2Q1R",
+        description="Partial payment on NWD-2026-442",
+    )
+
+    # 6. Realistic 12-day sales activity (cash & M-Pesa)
+    sales_plan = [
+        (11, "Jogoo Maize Flour 2kg", 20, "cash", None),
+        (11, "Brookside Fresh Milk 500ml", 24, "mpesa", "SJK10M9A11"),
+        (10, "Fresh Fry Cooking Oil 1L", 12, "mpesa", "SJK22B8C12"),
+        (10, "Pishori Basmati Rice 2kg", 11, "cash", None),
+        (9, "Kabras Sugar 1kg", 24, "cash", None),
+        (8, "Supa Loaf Bread 400g", 19, "cash", None),
+        (8, "Menengai Bar Soap 1kg", 14, "mpesa", "SJL33C2D18"),
+        (7, "Pishori Basmati Rice 2kg", 12, "mpesa", "SJL55D4E13"),
+        (6, "Coca-Cola 500ml Soda", 32, "cash", None),
+        (6, "Fresh Fry Cooking Oil 1L", 9, "cash", None),
+        (5, "Brookside Fresh Milk 500ml", 25, "cash", None),
+        (4, "Fresh Fry Cooking Oil 1L", 8, "mpesa", "SJM19F6G14"),
+        (4, "Kabras Sugar 1kg", 20, "mpesa", "SJM44E1H19"),
+        (3, "Jogoo Maize Flour 2kg", 22, "cash", None),
+        (3, "Supa Loaf Bread 400g", 18, "cash", None),
+        (2, "Menengai Bar Soap 1kg", 18, "mpesa", "SJM82H3J15"),
+        (2, "Pishori Basmati Rice 2kg", 10, "cash", None),
+        (1, "Kabras Sugar 1kg", 16, "cash", None),
+        (1, "Brookside Fresh Milk 500ml", 18, "mpesa", "SJN14K7L16"),
+        (0, "Jogoo Maize Flour 2kg", 16, "cash", None),
+        (0, "Fresh Fry Cooking Oil 1L", 6, "mpesa", "SJN98P2M17"),
+        (0, "Coca-Cola 500ml Soda", 28, "cash", None),
+    ]
+    for days_ago, pname, qty, pm, mref in sales_plan:
+        p = products[pname]
+        _tx(
+            tx_type="cash_sale",
+            amount_minor=p.selling_price_minor * qty,
+            tx_date=today - timedelta(days=days_ago),
+            payment_method=pm,
+            account_id=mpesa_acc.id if pm == "mpesa" else cash_acc.id,
+            product_id=p.id,
+            quantity=qty,
+            mpesa_reference=mref,
+            verification_status="provider_verified" if (mref and days_ago >= 3) else ("customer_confirmed" if mref else "confirmed"),
+            description=f"Sold {qty} {p.unit} {p.name}",
+        )
+
