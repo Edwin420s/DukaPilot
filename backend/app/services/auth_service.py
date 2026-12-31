@@ -178,3 +178,83 @@ def request_password_reset(db: Session, email: str) -> dict:
     }
 
 
+def reset_password(db: Session, token: str, new_password: str) -> dict:
+    rec = (
+        db.query(AuthToken)
+        .filter(
+            AuthToken.token_hash == hash_token(token),
+            AuthToken.token_type == "password_reset",
+            AuthToken.used_at.is_(None),
+        )
+        .first()
+    )
+    if not rec or ensure_utc(rec.expires_at) < utcnow():
+        raise HTTPException(status_code=400, detail="This password reset link is invalid or has expired.")
+
+    user = db.get(User, rec.user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="Account not found.")
+    user.password_hash = hash_password(new_password)
+    user.failed_login_attempts = 0
+    user.locked_until = None
+    rec.used_at = utcnow()
+    # Revoke all existing sessions on password reset
+    db.query(UserSession).filter_by(user_id=user.id).update({"is_revoked": True})
+    db.add(SecurityEvent(user_id=user.id, event_type="password_reset", detail="Password changed and sessions revoked"))
+    db.commit()
+    return {"message": "Your password has been updated. Please sign in with your new password."}
+
+
+def verify_email_token(db: Session, token: str) -> dict:
+    rec = (
+        db.query(AuthToken)
+        .filter(
+            AuthToken.token_hash == hash_token(token),
+            AuthToken.token_type == "email_verify",
+            AuthToken.used_at.is_(None),
+        )
+        .first()
+    )
+    if not rec or ensure_utc(rec.expires_at) < utcnow():
+        raise HTTPException(status_code=400, detail="This verification link is invalid or has expired.")
+
+    user = db.get(User, rec.user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="Account not found.")
+    user.is_email_verified = True
+    rec.used_at = utcnow()
+    db.commit()
+    return {"message": "Email verified successfully.", "email": user.email}
+
+
+def begin_mfa_setup(db: Session, user: User) -> dict:
+    secret = generate_totp_secret()
+    user.mfa_secret = secret
+    db.commit()
+    return {
+        "secret": secret,
+        "otpauth_uri": get_totp_uri(user.email, secret),
+    }
+
+
+def confirm_mfa_setup(db: Session, user: User, code: str) -> dict:
+    if not user.mfa_secret:
+        raise HTTPException(status_code=400, detail="Start authenticator setup first.")
+    if not verify_totp_code(user.mfa_secret, code):
+        raise HTTPException(status_code=400, detail="Code did not match. Check your authenticator app and try again.")
+    user.mfa_enabled = True
+    db.add(SecurityEvent(user_id=user.id, event_type="mfa_enabled", detail="TOTP MFA enabled"))
+    db.commit()
+    return {"mfa_enabled": True, "message": "Two-factor authentication is now active."}
+
+
+def disable_mfa(db: Session, user: User, code: str) -> dict:
+    if not user.mfa_enabled:
+        return {"mfa_enabled": False}
+    if not verify_totp_code(user.mfa_secret or "", code):
+        raise HTTPException(status_code=400, detail="Invalid authenticator code.")
+    user.mfa_enabled = False
+    user.mfa_secret = None
+    db.add(SecurityEvent(user_id=user.id, event_type="mfa_disabled", detail="TOTP MFA disabled"))
+    db.commit()
+    return {"mfa_enabled": False, "message": "Two-factor authentication has been turned off."}
