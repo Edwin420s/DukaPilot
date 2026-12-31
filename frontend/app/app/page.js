@@ -9,7 +9,10 @@ import {
   ArrowUpRight,
   Banknote,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   HandCoins,
+  Info,
   Lightbulb,
   Package,
   Receipt,
@@ -38,6 +41,7 @@ export default function DashboardPage() {
   const [recs, setRecs] = useState([]);
   const [recentTxs, setRecentTxs] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [showAwcDetails, setShowAwcDetails] = useState(false);
 
   useEffect(() => {
     if (!activeBusinessId) return;
@@ -206,34 +210,50 @@ export default function DashboardPage() {
             <div className="rounded-3xl bg-forest p-6 text-white shadow-soft lg:col-span-7">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold uppercase tracking-wider text-emerald-200">
-                  {t("dashboard.safeToSpend")}
+                  Estimated {t("dashboard.safeToSpend")}
                 </span>
-                <Link
-                  href="/app/analytics"
-                  className="rounded-full bg-white/15 px-3 py-1 text-[11px] font-semibold text-white hover:bg-white/25"
-                >
-                  Adjust Reserve Rules &rarr;
-                </Link>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1 text-[11px] font-semibold text-emerald-50 tabular-nums">
+                    Actual Cash &amp; M-Pesa in Shop: {formatMoney(wc.available_cash_minor, curr)}
+                  </span>
+                  <Link
+                    href="/app/analytics"
+                    className="rounded-full bg-white/15 px-3 py-1 text-[11px] font-semibold text-white hover:bg-white/25"
+                  >
+                    Adjust Reserve Rules &rarr;
+                  </Link>
+                </div>
               </div>
               <div className="mt-2 text-4xl font-extrabold tracking-tight tabular-nums">
                 {formatMoney(wc.safe_to_spend_on_stock_minor, curr)}
               </div>
-              <p className="mt-1.5 text-xs text-emerald-100/90">{t("dashboard.safeToSpendSub")}</p>
+              <p className="mt-1.5 flex items-start gap-1.5 text-xs text-emerald-100/95">
+                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-200" />
+                <span>{wc.not_physical_cash_notice || t("dashboard.safeToSpendSub")}</span>
+              </p>
 
               {/* Plain-language Working Capital Formula Breakdown */}
               <div className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                 <div className="rounded-2xl bg-white/10 p-3">
-                  <div className="text-[11px] text-emerald-100">Cash &amp; M-Pesa</div>
+                  <div className="text-[11px] text-emerald-100">Actual Cash &amp; M-Pesa</div>
                   <div className="mt-1 text-sm font-bold tabular-nums">{formatMoney(wc.available_cash_minor, curr)}</div>
                 </div>
                 <div className="rounded-2xl bg-white/10 p-3">
                   <div className="text-[11px] text-emerald-100">+ Eligible Credit ({wc.policy.receivable_eligibility_pct}%)</div>
                   <div className="mt-1 text-sm font-bold tabular-nums">{formatMoney(wc.eligible_receivables_minor, curr)}</div>
+                  {(wc.overdue_receivables_minor || 0) > 0 && (
+                    <div className="mt-0.5 text-[10px] text-amber-200">
+                      {formatMoney(wc.overdue_receivables_minor, curr)} overdue/disputed excluded (0%)
+                    </div>
+                  )}
                 </div>
                 <div className="rounded-2xl bg-white/10 p-3">
                   <div className="text-[11px] text-emerald-100">&minus; Bills Due ({wc.policy.payable_window_days}d)</div>
                   <div className="mt-1 text-sm font-bold tabular-nums text-amber-200">
                     {formatMoney(wc.immediate_obligations_minor, curr)}
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-emerald-100/80">
+                    {(wc.included_obligations || []).length} bill{(wc.included_obligations || []).length === 1 ? "" : "s"} included
                   </div>
                 </div>
                 <div className="rounded-2xl bg-white/10 p-3">
@@ -241,7 +261,66 @@ export default function DashboardPage() {
                   <div className="mt-1 text-sm font-bold tabular-nums text-amber-200">
                     {formatMoney(wc.protected_reserves_minor, curr)}
                   </div>
+                  <div className="mt-0.5 text-[10px] text-emerald-100/80">
+                    {wc.policy.protected_reserve_pct}% buffer{wc.fixed_reserve_minor > 0 ? ` + ${formatMoney(wc.fixed_reserve_minor, curr)}` : ""}
+                  </div>
                 </div>
+              </div>
+
+              {/* Expandable Itemized Calculation & Included Supplier Bills */}
+              <div className="mt-3">
+                <button
+                  type="button"
+                  onClick={() => setShowAwcDetails((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-1.5 text-xs font-semibold text-emerald-50 hover:bg-white/20"
+                >
+                  {showAwcDetails ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                  {showAwcDetails ? "Hide exact breakdown & bills" : "See exact calculation & bills included"}
+                </button>
+
+                {showAwcDetails && (
+                  <div className="mt-3 space-y-3 rounded-2xl border border-white/15 bg-black/20 p-4 text-xs text-emerald-50">
+                    <div>
+                      <div className="font-bold text-emerald-200">1. Customer Credit Breakdown</div>
+                      <div className="mt-1 grid gap-1 sm:grid-cols-2">
+                        <div>Non-overdue credit: <strong className="tabular-nums">{formatMoney(wc.current_receivables_minor, curr)}</strong> &times; {wc.policy.receivable_eligibility_pct}% = <strong className="tabular-nums">{formatMoney(wc.eligible_receivables_minor, curr)}</strong></div>
+                        <div>Overdue ({formatMoney(wc.overdue_only_receivables_minor || 0, curr)}) &amp; Disputed ({formatMoney(wc.disputed_receivables_minor || 0, curr)}): <strong>0% counted</strong></div>
+                      </div>
+                    </div>
+
+                    <div className="border-t border-white/10 pt-2.5">
+                      <div className="font-bold text-emerald-200">
+                        2. Supplier Bills Deducted (Due within {wc.policy.payable_window_days} days or already overdue)
+                      </div>
+                      {(wc.included_obligations || []).length === 0 ? (
+                        <p className="mt-1 text-emerald-100/80">No supplier bills due within the next {wc.policy.payable_window_days} days.</p>
+                      ) : (
+                        <ul className="mt-1.5 space-y-1">
+                          {wc.included_obligations.map((bill) => (
+                            <li key={bill.invoice_id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/10 px-2.5 py-1.5">
+                              <span>
+                                <strong>{bill.supplier_name}</strong> ({bill.invoice_number}) · Due {bill.due_date}
+                                {bill.is_overdue && (
+                                  <span className="ml-1.5 rounded bg-amber-300/25 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
+                                    OVERDUE
+                                  </span>
+                                )}
+                              </span>
+                              <span className="font-bold text-amber-200 tabular-nums">
+                                &minus;{formatMoney(bill.unpaid_minor, curr)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {(wc.later_obligations_minor || 0) > 0 && (
+                        <p className="mt-1.5 text-[11px] text-emerald-100/80">
+                          Additional {wc.later_obligations_count} bill(s) totaling {formatMoney(wc.later_obligations_minor, curr)} are due after {wc.policy.payable_window_days} days and not deducted yet.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
