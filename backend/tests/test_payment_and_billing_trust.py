@@ -286,3 +286,191 @@ def test_subscription_paid_upgrade_requires_verified_payment_lifecycle(client, d
     assert cancel_res.status_code == 200
     assert cancel_res.json()["subscription"]["plan_code"] == "growth"
     assert db_session.get(BillingInvoice, inv3_id).status == "cancelled"
+
+
+def test_native_daraja_callback_auth_correlation_and_replay_protection(client, db_session, monkeypatch):
+    """Tests native Safaricom Daraja ResultURL callback token, IP allowlist, ConversationID, amount/receipt validation, and replay."""
+    import time
+
+    user_data, headers = register_and_login(client, "daraja.native@dukapilot.co.ke", "Daraja Owner")
+    biz = create_shop(client, headers, "Daraja Native Shop")
+    bid = biz["id"]
+
+    # Record a KES 2,500 M-Pesa sale
+    sale = client.post(
+        f"/api/v1/businesses/{bid}/transactions",
+        headers=headers,
+        json={
+            "tx_type": "cash_sale",
+            "amount_minor": 250000,
+            "payment_method": "mpesa",
+            "mpesa_reference": "SJR99NATIVE1",
+            "description": "Wholesale bag sale",
+        },
+    )
+    assert sale.status_code == 201
+    mp_id = client.get(f"/api/v1/businesses/{bid}/mpesa/transactions", headers=headers).json()[0]["id"]
+
+    # Check honest adapter status metadata
+    st = client.get(f"/api/v1/businesses/{bid}/mpesa/status", headers=headers).json()
+    assert "callback_auth" in st
+    assert st["callback_auth"]["native_daraja_endpoint"] == "/api/v1/mpesa/daraja/callback"
+    assert st["callback_auth"]["trusted_gateway_endpoint"] == "/api/v1/mpesa/webhook"
+
+    # Initiate real Daraja Transaction Status Query -> sets verification_pending + ConversationID
+    monkeypatch.setattr(settings, "mpesa_consumer_key", "daraja-key")
+    monkeypatch.setattr(settings, "mpesa_consumer_secret", "daraja-sec")
+    monkeypatch.setattr(settings, "mpesa_initiator_name", "dukapilot_api")
+    monkeypatch.setattr(settings, "mpesa_security_credential", "enc-cred")
+    monkeypatch.setattr(settings, "mpesa_result_url", "https://api.dukapilot.co.ke/api/v1/mpesa/daraja/callback?token=tok")
+
+    def daraja_handler(request: httpx.Request) -> httpx.Response:
+        if "oauth/v1/generate" in str(request.url):
+            return httpx.Response(200, json={"access_token": "tok-native"})
+        return httpx.Response(
+            200,
+            json={
+                "ResponseCode": "0",
+                "ConversationID": "AG_NATIVE_CONV_99",
+                "OriginatorConversationID": "ORIG_NATIVE_99",
+            },
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(daraja_handler)) as mock_http:
+        out = verify_mpesa_transaction_via_adapter(
+            db_session,
+            business=db_session.get(Business, bid),
+            user_id=user_data["id"],
+            mpesa_tx_id=mp_id,
+            http_client=mock_http,
+        )
+    assert out["verification_status"] == "verification_pending"
+
+    native_payload = {
+        "Result": {
+            "ResultType": 0,
+            "ResultCode": 0,
+            "ResultDesc": "The service request is processed successfully.",
+            "OriginatorConversationID": "ORIG_NATIVE_99",
+            "ConversationID": "AG_NATIVE_CONV_99",
+            "TransactionID": "SJR99NATIVE1",
+            "ResultParameters": {
+                "ResultParameter": [
+                    {"Key": "ReceiptNo", "Value": "SJR99NATIVE1"},
+                    {"Key": "Amount", "Value": 2500.0},
+                ]
+            },
+        }
+    }
+
+    # 1. Closed (503) when MPESA_CALLBACK_TOKEN is unset
+    monkeypatch.setattr(settings, "mpesa_callback_token", "")
+    assert client.post("/api/v1/mpesa/daraja/callback", json=native_payload).status_code == 503
+
+    # 2. Wrong token -> 401
+    monkeypatch.setattr(settings, "mpesa_callback_token", "secret-daraja-token-2027")
+    assert client.post("/api/v1/mpesa/daraja/callback?token=wrong", json=native_payload).status_code == 401
+
+    # 3. IP allowlist enforcement -> non-matching client IP rejected 403
+    monkeypatch.setattr(settings, "mpesa_allowed_callback_ips", "196.201.214.200")
+    assert client.post("/api/v1/mpesa/daraja/callback?token=secret-daraja-token-2027", json=native_payload).status_code == 403
+    monkeypatch.setattr(settings, "mpesa_allowed_callback_ips", "")
+
+    # 4. Unknown ConversationID -> 404
+    unknown_conv = json.loads(json.dumps(native_payload))
+    unknown_conv["Result"]["ConversationID"] = "AG_UNKNOWN_999"
+    unknown_conv["Result"]["OriginatorConversationID"] = "ORIG_UNKNOWN_999"
+    assert client.post("/api/v1/mpesa/daraja/callback?token=secret-daraja-token-2027", json=unknown_conv).status_code == 404
+
+    # 5. Non-zero ResultCode (failed Daraja query) -> marks mismatch_flagged (NEVER provider_verified)
+    failed_query = json.loads(json.dumps(native_payload))
+    failed_query["Result"]["ResultCode"] = 2001
+    failed_query["Result"]["ResultDesc"] = "The initiator information is invalid."
+    fail_res = client.post("/api/v1/mpesa/daraja/callback?token=secret-daraja-token-2027", json=failed_query)
+    assert fail_res.status_code == 200
+    assert fail_res.json()["verification_status"] == "mismatch_flagged"
+
+    # 6. Receipt mismatch -> 409
+    bad_rcpt = json.loads(json.dumps(native_payload))
+    bad_rcpt["Result"]["ResultParameters"]["ResultParameter"][0]["Value"] = "SJR_OTHER_CODE"
+    assert client.post("/api/v1/mpesa/daraja/callback?token=secret-daraja-token-2027", json=bad_rcpt).status_code == 409
+
+    # 7. Amount mismatch (2000 instead of 2500) -> 409 + mismatch_flagged
+    bad_amt = json.loads(json.dumps(native_payload))
+    bad_amt["Result"]["ResultParameters"]["ResultParameter"][1]["Value"] = 2000.0
+    assert client.post("/api/v1/mpesa/daraja/callback?token=secret-daraja-token-2027", json=bad_amt).status_code == 409
+
+    # 8. Valid delayed Daraja ResultURL callback -> upgrades cleanly to provider_verified & idempotent replay!
+    ok_res = client.post("/api/v1/mpesa/daraja/callback?token=secret-daraja-token-2027", json=native_payload)
+    assert ok_res.status_code == 200
+    assert ok_res.json()["verification_status"] == "provider_verified"
+    assert ok_res.json()["idempotent_duplicate"] is False
+
+    replay_res = client.post("/api/v1/mpesa/daraja/callback?token=secret-daraja-token-2027", json=native_payload)
+    assert replay_res.status_code == 200
+    assert replay_res.json()["idempotent_duplicate"] is True
+
+    # 9. Gateway webhook timestamp replay protection & ConversationID mismatch check
+    sale2 = client.post(
+        f"/api/v1/businesses/{bid}/transactions",
+        headers=headers,
+        json={
+            "tx_type": "cash_sale",
+            "amount_minor": 100000,
+            "payment_method": "mpesa",
+            "mpesa_reference": "SJR99GW02",
+            "description": "Gateway timestamp test",
+        },
+    )
+    assert sale2.status_code == 201
+    mp2 = db_session.query(MpesaTransaction).filter_by(business_id=bid, mpesa_receipt="SJR99GW02").first()
+    mp2.conversation_id = "AG_GW_EXPECTED_02"
+    db_session.commit()
+
+    gw_payload = {
+        "business_id": bid,
+        "mpesa_receipt": "SJR99GW02",
+        "amount_minor": 100000,
+        "conversation_id": "AG_GW_EXPECTED_02",
+        "tx_type": "c2b_till",
+    }
+    gw_raw = json.dumps(gw_payload).encode("utf-8")
+    gw_sig = hmac.new(settings.mpesa_webhook_secret.encode("utf-8"), gw_raw, hashlib.sha256).hexdigest()
+
+    # Stale timestamp (> 300s old) MUST be rejected with 401
+    stale_ts = str(int(time.time()) - 900)
+    stale_res = client.post(
+        "/api/v1/mpesa/webhook",
+        content=gw_raw,
+        headers={"Content-Type": "application/json", "X-Mpesa-Signature": gw_sig, "X-Mpesa-Timestamp": stale_ts},
+    )
+    assert stale_res.status_code == 401
+
+    # Wrong conversation_id -> 409 mismatch_flagged
+    wrong_conv_raw = json.dumps({**gw_payload, "conversation_id": "AG_FORGED_CONV"}).encode("utf-8")
+    wrong_conv_sig = hmac.new(settings.mpesa_webhook_secret.encode("utf-8"), wrong_conv_raw, hashlib.sha256).hexdigest()
+    fresh_ts = str(int(time.time()))
+    wrong_conv_res = client.post(
+        "/api/v1/mpesa/webhook",
+        content=wrong_conv_raw,
+        headers={"Content-Type": "application/json", "X-Mpesa-Signature": wrong_conv_sig, "X-Mpesa-Timestamp": fresh_ts},
+    )
+    assert wrong_conv_res.status_code == 409
+
+    # Wrong business_id -> 404
+    wrong_biz_raw = json.dumps({**gw_payload, "business_id": "non-existent-biz"}).encode("utf-8")
+    wrong_biz_sig = hmac.new(settings.mpesa_webhook_secret.encode("utf-8"), wrong_biz_raw, hashlib.sha256).hexdigest()
+    assert client.post(
+        "/api/v1/mpesa/webhook",
+        content=wrong_biz_raw,
+        headers={"Content-Type": "application/json", "X-Mpesa-Signature": wrong_biz_sig, "X-Mpesa-Timestamp": fresh_ts},
+    ).status_code == 404
+
+    # Valid fresh timestamp + matching conversation_id -> 200 provider_verified
+    ok_gw = client.post(
+        "/api/v1/mpesa/webhook",
+        content=gw_raw,
+        headers={"Content-Type": "application/json", "X-Mpesa-Signature": gw_sig, "X-Mpesa-Timestamp": fresh_ts},
+    )
+    assert ok_gw.status_code == 200
+    assert ok_gw.json()["verification_status"] == "provider_verified"

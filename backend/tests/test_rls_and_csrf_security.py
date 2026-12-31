@@ -9,20 +9,27 @@ from sqlalchemy.orm import sessionmaker
 from app.core.config import Settings, settings, validate_production_settings
 from app.core.database import clear_tenant_context, set_tenant_context
 from app.core.security import utcnow
-from app.models.entities import Business, Customer, UserSession
+from app.models.entities import BillingInvoice, Business, Customer, MpesaTransaction, UserSession
 
 
 def test_rls_migration_is_strictly_fail_closed_with_force_rls():
-    """Verifies 0002_postgres_rls.py has ZERO fail-open NULL/empty predicates and applies FORCE ROW LEVEL SECURITY."""
-    rls_path = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0002_postgres_rls.py"
-    src = rls_path.read_text(encoding="utf-8")
-    assert "FORCE ROW LEVEL SECURITY" in src
-    assert "WITH CHECK" in src
-    assert "journal_lines" in src
-    # Ensure the dangerous fail-open clauses can NEVER sneak back in
-    assert "IS NULL\n" not in src
-    assert "current_setting('app.current_business_id', true) IS NULL" not in src
-    assert "current_setting('app.current_business_id', true) = ''" not in src
+    """Verifies 0002 and 0004 RLS migrations have ZERO fail-open or app.bypass_rls GUC predicates."""
+    mig_dir = Path(__file__).resolve().parents[1] / "migrations" / "versions"
+    src_0002 = (mig_dir / "0002_postgres_rls.py").read_text(encoding="utf-8")
+    src_0004 = (mig_dir / "0004_remove_rls_bypass_guc.py").read_text(encoding="utf-8")
+
+    for src in (src_0002, src_0004):
+        assert "FORCE ROW LEVEL SECURITY" in src
+        assert "WITH CHECK" in src
+        assert "journal_lines" in src
+        # Fail-open clauses and application-settable bypass GUCs must NEVER appear in RLS SQL
+        assert "current_setting('app.current_business_id', true) IS NULL" not in src
+        assert "current_setting('app.current_business_id', true) = ''" not in src
+        assert "current_setting('app.bypass_rls'" not in src
+
+    assert "SECURITY DEFINER" in src_0004
+    assert "dukapilot_resolve_billing_invoice_business" in src_0004
+    assert "dukapilot_resolve_mpesa_conversation_business" in src_0004
 
 
 def test_cookie_only_browser_auth_csrf_and_session_lifecycle(client, db_session):
@@ -149,13 +156,13 @@ def test_session_tenant_context_persists_across_commits(db_session):
 
 @pytest.mark.skipif(not os.getenv("PG_APP_URL"), reason="Requires live PostgreSQL non-superuser PG_APP_URL (executed in CI postgres-rls job)")
 def test_live_postgres_fail_closed_rls_under_non_superuser_role():
-    """Direct PostgreSQL integration test under non-superuser NOBYPASSRLS role dukapilot_app."""
-    admin_url = os.environ["PG_ADMIN_URL"]
+    """Direct PostgreSQL integration test proving dukapilot_app cannot bypass RLS even via custom GUCs."""
+    sys_url = os.environ.get("PG_SYS_URL") or os.environ["PG_ADMIN_URL"]
     app_url = os.environ["PG_APP_URL"]
 
-    admin_engine = create_engine(admin_url, future=True)
+    sys_engine = create_engine(sys_url, future=True)
     app_engine = create_engine(app_url, future=True)
-    AdminSession = sessionmaker(bind=admin_engine, autoflush=False, autocommit=False)
+    SysSession = sessionmaker(bind=sys_engine, autoflush=False, autocommit=False)
     AppSession = sessionmaker(bind=app_engine, autoflush=False, autocommit=False)
 
     # Confirm dukapilot_app is NOT superuser and does NOT have rolbypassrls
@@ -167,21 +174,45 @@ def test_live_postgres_fail_closed_rls_under_non_superuser_role():
         assert row[0] is False, "Runtime DB role must NOT be superuser!"
         assert row[1] is False, "Runtime DB role must NOT have BYPASSRLS!"
 
-    # Seed two distinct tenants via admin session with explicit bypass
-    admin_db = AdminSession()
+    # If dedicated dukapilot_system role is provided, confirm it is non-superuser with BYPASSRLS
+    if os.getenv("PG_SYS_URL"):
+        with sys_engine.connect() as conn:
+            sys_row = conn.execute(
+                text("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user")
+            ).fetchone()
+            assert sys_row is not None
+            assert sys_row[0] is False, "System worker DB role should NOT be superuser!"
+            assert sys_row[1] is True, "System worker DB role must have BYPASSRLS!"
+
+    # Seed two distinct tenants via privileged system session (no app.bypass_rls GUC exists!)
+    sys_db = SysSession()
     try:
-        admin_db.execute(text("SELECT set_config('app.bypass_rls', 'true', true)"))
         biz_a = Business(name="PG Tenant Alpha", currency="KES")
         biz_b = Business(name="PG Tenant Beta", currency="KES")
-        admin_db.add_all([biz_a, biz_b])
-        admin_db.flush()
+        sys_db.add_all([biz_a, biz_b])
+        sys_db.flush()
         cust_a = Customer(business_id=biz_a.id, name="Alpha Customer", phone="+254700000010")
         cust_b = Customer(business_id=biz_b.id, name="Beta Customer", phone="+254700000020")
-        admin_db.add_all([cust_a, cust_b])
-        admin_db.commit()
+        inv_b = BillingInvoice(
+            business_id=biz_b.id,
+            invoice_number="INV-PG-RLS-BETA-01",
+            plan_code="growth",
+            amount_minor=39900,
+            currency="KES",
+            status="pending_payment",
+        )
+        mp_b = MpesaTransaction(
+            business_id=biz_b.id,
+            mpesa_receipt="SJRPGCONV01",
+            amount_minor=120000,
+            verification_status="verification_pending",
+            conversation_id="AG_PG_RLS_CONV_BETA_01",
+        )
+        sys_db.add_all([cust_a, cust_b, inv_b, mp_b])
+        sys_db.commit()
         biz_a_id, biz_b_id, cust_b_id = biz_a.id, biz_b.id, cust_b.id
     finally:
-        admin_db.close()
+        sys_db.close()
 
     app_db = AppSession()
     try:
@@ -189,31 +220,55 @@ def test_live_postgres_fail_closed_rls_under_non_superuser_role():
         rows_no_ctx = app_db.query(Customer).all()
         assert len(rows_no_ctx) == 0
 
-        # 2. Setting Tenant A context shows ONLY Tenant A rows
+        # 2. CRITICAL: Attempting to set app.bypass_rls = 'true' as dukapilot_app MUST STILL RETURN 0 ROWS!
+        app_db.execute(text("SELECT set_config('app.bypass_rls', 'true', true)"))
+        rows_bypass_attempt = app_db.query(Customer).all()
+        assert len(rows_bypass_attempt) == 0, "app.bypass_rls GUC must NEVER bypass RLS!"
+        app_db.rollback()
+
+        # 3. Narrow SECURITY DEFINER lookup functions return ONLY business_id for unauthenticated callbacks
+        #    without granting dukapilot_app direct table read access to Tenant Beta rows!
+        resolved_inv_biz = app_db.execute(
+            text("SELECT dukapilot_resolve_billing_invoice_business(:inv)"),
+            {"inv": "INV-PG-RLS-BETA-01"},
+        ).scalar()
+        assert resolved_inv_biz == biz_b_id
+
+        resolved_mp_biz = app_db.execute(
+            text("SELECT dukapilot_resolve_mpesa_conversation_business(:conv)"),
+            {"conv": "AG_PG_RLS_CONV_BETA_01"},
+        ).scalar()
+        assert resolved_mp_biz == biz_b_id
+
+        assert app_db.query(BillingInvoice).all() == []
+        assert app_db.query(MpesaTransaction).all() == []
+
+        # 4. Setting Tenant A context shows ONLY Tenant A rows — even if app.bypass_rls is set!
         set_tenant_context(app_db, biz_a_id)
+        app_db.execute(text("SELECT set_config('app.bypass_rls', 'true', true)"))
         rows_a = app_db.query(Customer).all()
         assert [c.name for c in rows_a] == ["Alpha Customer"]
 
-        # 3. After commit(), after_begin listener MUST preserve Tenant A context on next transaction!
+        # 5. After commit(), after_begin listener MUST preserve Tenant A context on next transaction!
         app_db.add(Customer(business_id=biz_a_id, name="Alpha Second", phone="+254700000011"))
         app_db.commit()
         rows_a_after_commit = app_db.query(Customer).all()
         assert len(rows_a_after_commit) == 2
         assert all(c.business_id == biz_a_id for c in rows_a_after_commit)
 
-        # 4. Cross-tenant UPDATE and DELETE targeting Tenant B under Tenant A context MUST affect 0 rows!
+        # 6. Cross-tenant UPDATE and DELETE targeting Tenant B under Tenant A context MUST affect 0 rows!
         upd_count = app_db.query(Customer).filter_by(id=cust_b_id).update({"name": "Hacked"})
         assert upd_count == 0
         del_count = app_db.query(Customer).filter_by(id=cust_b_id).delete()
         assert del_count == 0
         app_db.commit()
 
-        # 5. Cross-tenant INSERT into Tenant B under Tenant A context MUST be rejected by PostgreSQL WITH CHECK!
+        # 7. Cross-tenant INSERT into Tenant B under Tenant A context MUST be rejected by PostgreSQL WITH CHECK!
         app_db.add(Customer(business_id=biz_b_id, name="Injected Cross-Tenant"))
         with pytest.raises(Exception):
             app_db.commit()
         app_db.rollback()
     finally:
         app_db.close()
-        admin_engine.dispose()
+        sys_engine.dispose()
         app_engine.dispose()
