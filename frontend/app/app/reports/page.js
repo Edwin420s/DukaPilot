@@ -85,3 +85,90 @@ export default function ReportsPage() {
     }
   }
 
+  async function handleFileSelect(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    setCsvText(text);
+    setPreview(null);
+  }
+
+  async function handlePreviewCsv() {
+    if (!csvText.trim()) return;
+    try {
+      const res = await apiRequest(`/businesses/${activeBusinessId}/imports/csv/preview`, {
+        method: "POST",
+        body: { import_type: importType, csv_content: csvText },
+      });
+      setPreview(res);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  async function handleCommitCsv() {
+    setImporting(true);
+    try {
+      const res = await apiRequest(`/businesses/${activeBusinessId}/imports/csv/commit`, {
+        method: "POST",
+        body: { import_type: importType, csv_content: csvText },
+      });
+      setPreview(null);
+      setCsvText("");
+      triggerRefresh();
+      showToast(`Imported ${res.imported_count} ${importType} record(s) successfully.`);
+    } catch (err) {
+      showToast(err.message, "error");
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight text-ink">Financial Reports &amp; CSV Import</h1>
+          <p className="text-sm text-stone-500">
+            All 11 statements are generated directly from your verified accounting ledger — ready to print or share in PDF, Excel, or CSV.
+          </p>
+        </div>
+        <div className="inline-flex rounded-xl border border-stone-200 bg-white p-1">
+          <button
+            type="button"
+            onClick={() => setSection("statements")}
+            className={`rounded-lg px-4 py-2 text-xs font-bold ${section === "statements" ? "bg-forest text-white" : "text-stone-600"}`}
+          >
+            Financial Statements (11)
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection("import")}
+            className={`rounded-lg px-4 py-2 text-xs font-bold ${section === "import" ? "bg-forest text-white" : "text-stone-600"}`}
+          >
+            Import from CSV / Excel
+          </button>
+        </div>
+      </div>
+
+      {section === "statements" ? (
+        <div className="grid gap-6 lg:grid-cols-12">
+          {/* Report Selector List */}
+          <div className="space-y-1.5 lg:col-span-4">
+            {REPORTS.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => setSelectedReport(r.id)}
+                className={`w-full rounded-2xl border p-3.5 text-left transition ${
+                  selectedReport === r.id
+                    ? "border-forest bg-forest-soft text-forest shadow-sm"
+                    : "border-stone-200 bg-white text-ink hover:bg-stone-50"
+                }`}
+              >
+                <div className="text-sm font-bold">{r.label}</div>
+                <div className="mt-0.5 text-[11px] text-stone-500">{r.desc}</div>
+              </button>
+            ))}
+          </div>
+
