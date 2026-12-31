@@ -304,3 +304,117 @@ def refresh_and_list_recommendations(db: Session, business: Business) -> list[di
     return [serialize_recommendation(r) for r in final_rows]
 
 
+def _build_grounded_context(db: Session, business: Business) -> dict:
+    overview = get_dashboard_overview(db, business)
+    profit = get_profitability_analytics(db, business)
+    credit = get_credit_risk_analytics(db, business)
+    trends = get_cash_flow_trends(db, business, days=14)
+    inv = get_inventory_summary(db, business.id)
+    recs = refresh_and_list_recommendations(db, business)
+    return {
+        "business_name": business.name,
+        "currency": business.currency,
+        "data_completeness": overview["data_completeness"],
+        "today": overview["today"],
+        "financial_overview": overview["financial_overview"],
+        "performance_overview": overview["performance_overview"],
+        "working_capital": overview["working_capital"],
+        "top_expenses": profit["expense_breakdown"][:5],
+        "top_products": profit["product_profitability"][:5],
+        "credit_risk": {
+            "total_outstanding_minor": credit["total_outstanding_minor"],
+            "total_overdue_minor": credit["total_overdue_minor"],
+            "top_debtors": credit["debtors"][:5],
+        },
+        "inventory": {
+            "total_cost_value_minor": inv["total_cost_value_minor"],
+            "low_stock_items": [
+                {"name": p["name"], "qty": p["quantity_on_hand"], "threshold": p["low_stock_threshold"]}
+                for p in inv["low_stock_items"][:6]
+            ],
+            "slow_moving_items": [
+                {"name": p["name"], "qty": p["quantity_on_hand"], "value_minor": p["stock_value_minor"]}
+                for p in inv["slow_moving_items"][:6]
+            ],
+        },
+        "last_14_days_totals": trends["totals"],
+        "active_recommendations": [
+            {"priority": r["priority"], "title": r["title"], "action": r["required_user_action"]}
+            for r in recs[:5]
+        ],
+    }
+
+
+def _answer_deterministically(question: str, ctx: dict, language: str = "en") -> dict:
+    """Grounded deterministic financial analyst — 100% reproducible, zero hallucinations."""
+    q = question.lower()
+    curr = ctx["currency"]
+    fin = ctx["financial_overview"]
+    perf = ctx["performance_overview"]
+    wc = ctx["working_capital"]
+    inv = ctx["inventory"]
+    cred = ctx["credit_risk"]
+    comp = ctx["data_completeness"]
+
+    caveats = list(comp.get("warnings", []))
+    evidence: list[dict] = []
+
+    if any(w in q for w in ("restock", "stock", "spend", "working capital", "safe", "buy", "kununua", "mtaji", "bidhaa")):
+        safe = wc["safe_to_spend_on_stock_minor"]
+        cash = wc["available_cash_minor"]
+        imm_pay = wc["immediate_obligations_minor"]
+        res = wc["protected_reserves_minor"]
+        elig_rec = wc["eligible_receivables_minor"]
+        low_names = ", ".join(x["name"] for x in inv["low_stock_items"][:4]) or ("none" if language == "en" else "hakuna")
+        if language == "sw":
+            answer = (
+                f"Kwa sasa unaweza kutumia hadi **{_fmt_money(safe, curr)}** kwa usalama kununua mzigo mpya.\n\n"
+                f"Hesabu hii inatokana na:\n"
+                f"• Pesa taslimu na M-Pesa zilizopo: {_fmt_money(cash, curr)}\n"
+                f"• Madeni ya wateja yanayotarajiwa karibuni: +{_fmt_money(elig_rec, curr)}\n"
+                f"• Malipo ya wasambazaji yanayokaribia: -{_fmt_money(imm_pay, curr)}\n"
+                f"• Akiba ya usalama (kodi/dharura): -{_fmt_money(res, curr)}\n\n"
+                f"Bidhaa zinazohitaji kuongezwa haraka: {low_names}."
+            )
+        else:
+            answer = (
+                f"You can safely spend up to **{_fmt_money(safe, curr)}** on your next stock order.\n\n"
+                f"Here is the exact breakdown from your recorded accounts:\n"
+                f"• Cash & M-Pesa on hand: {_fmt_money(cash, curr)}\n"
+                f"• Eligible current customer credit: +{_fmt_money(elig_rec, curr)}\n"
+                f"• Supplier bills due within {wc['policy']['payable_window_days']} days: -{_fmt_money(imm_pay, curr)}\n"
+                f"• Protected reserve buffer: -{_fmt_money(res, curr)}\n\n"
+                f"Low-stock items to prioritize: {low_names}."
+            )
+        evidence = [
+            {"label": "Cash & M-Pesa", "value": _fmt_money(cash, curr)},
+            {"label": "Immediate supplier bills", "value": _fmt_money(imm_pay, curr)},
+            {"label": "Protected reserve", "value": _fmt_money(res, curr)},
+            {"label": "Safe restocking budget", "value": _fmt_money(safe, curr)},
+        ]
+
+    elif any(w in q for w in ("owe", "debt", "credit", "customer", "madeni", "mteja", "wateja")):
+        tot = cred["total_outstanding_minor"]
+        ovd = cred["total_overdue_minor"]
+        top_lines = "\n".join(
+            f"• {d['customer_name']}: {_fmt_money(d['outstanding_minor'], curr)} "
+            f"({d['max_days_overdue']}d overdue)" if d["max_days_overdue"] > 0 else f"• {d['customer_name']}: {_fmt_money(d['outstanding_minor'], curr)} (on time)"
+            for d in cred["top_debtors"][:5]
+        ) or "• No open customer credit balances."
+        if language == "sw":
+            answer = (
+                f"Wateja wanakudai jumla ya **{_fmt_money(tot, curr)}**, ambapo **{_fmt_money(ovd, curr)}** yamechelewa kulipwa.\n\n"
+                f"Wateja wenye salio kubwa:\n{top_lines}\n\n"
+                "Kumbuka: Madeni ya wateja si pesa taslimu hadi yalipwe."
+            )
+        else:
+            answer = (
+                f"Customers currently owe you **{_fmt_money(tot, curr)}**, of which **{_fmt_money(ovd, curr)}** is overdue.\n\n"
+                f"Top customer balances:\n{top_lines}\n\n"
+                "Follow up with overdue customers first before counting credit sales as cash for restocking."
+            )
+        evidence = [
+            {"label": "Total customer credit", "value": _fmt_money(tot, curr)},
+            {"label": "Overdue credit", "value": _fmt_money(ovd, curr)},
+        ]
+
