@@ -91,3 +91,78 @@ export default function SettingsPage() {
     }
   }
 
+  async function togglePeriod(p) {
+    const action = p.status === "open" ? "close" : "reopen";
+    try {
+      await apiRequest(`/businesses/${activeBusinessId}/periods/${p.id}/${action}`, { method: "POST" });
+      triggerRefresh();
+      showToast(`Accounting period ${p.name} is now ${action === "close" ? "closed" : "open"}.`);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  async function startMfa() {
+    try {
+      const res = await apiRequest("/auth/mfa/setup", { method: "POST" });
+      setMfaSetupData(res);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  async function confirmMfa(e) {
+    e.preventDefault();
+    try {
+      await apiRequest("/auth/mfa/enable", { method: "POST", body: { code: mfaCode } });
+      setMfaSetupData(null);
+      setMfaCode("");
+      await loadSession();
+      showToast("Two-Factor Authentication enabled!");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  async function disableMfa(e) {
+    e.preventDefault();
+    try {
+      await apiRequest("/auth/mfa/disable", { method: "POST", body: { code: mfaCode } });
+      setMfaCode("");
+      await loadSession();
+      showToast("Two-Factor Authentication disabled.");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  async function revokeSession(id) {
+    await apiRequest(`/auth/sessions/${id}`, { method: "DELETE" });
+    setSessions((prev) => prev.map((s) => (s.id === id ? { ...s, is_revoked: true } : s)));
+    showToast("Session revoked.");
+  }
+
+  async function handleExportAllData() {
+    try {
+      const data = await apiRequest(`/businesses/${activeBusinessId}/export-all`);
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `dukapilot_full_export_${activeBusiness.name.toLowerCase().replace(/\s+/g, "_")}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast("Full business data archive downloaded.");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-extrabold tracking-tight text-ink">Settings, Security &amp; Audit Trail</h1>
+        <p className="text-sm text-stone-500">Manage your shop profile, language, accounting periods, two-factor security, and audit history.</p>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-12">
