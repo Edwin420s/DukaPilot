@@ -329,3 +329,204 @@ export default function TransactionsPage() {
             </select>
           </div>
 
+          <div className="mt-5 overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b border-stone-200 text-xs uppercase text-stone-500">
+                  <th className="pb-2.5">Date</th>
+                  <th className="pb-2.5">Details</th>
+                  <th className="pb-2.5">Type &amp; Method</th>
+                  <th className="pb-2.5 text-right">Amount</th>
+                  <th className="pb-2.5">Status</th>
+                  <th className="pb-2.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {loading && items.length === 0 ? (
+                  <tr><td colSpan={6} className="py-8 text-center text-stone-500">Loading activity...</td></tr>
+                ) : items.length === 0 ? (
+                  <tr><td colSpan={6} className="py-8 text-center text-stone-500">No matching transactions found.</td></tr>
+                ) : (
+                  items.map((tx) => {
+                    const isInflow = ["cash_sale", "customer_payment", "other_income", "owner_contribution"].includes(tx.tx_type);
+                    return (
+                      <tr key={tx.id} className="hover:bg-stone-50/70">
+                        <td className="py-3 whitespace-nowrap text-xs font-medium text-stone-600">{tx.tx_date}</td>
+                        <td className="py-3">
+                          <div className="font-semibold text-ink">{tx.description}</div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-stone-500">
+                            <span className="font-mono">{tx.reference}</span>
+                            {tx.customer_name && <span>· Customer: {tx.customer_name}</span>}
+                            {tx.supplier_name && <span>· Supplier: {tx.supplier_name}</span>}
+                            {tx.mpesa_reference && <span>· M-Pesa: {tx.mpesa_reference}</span>}
+                          </div>
+                          {tx.attachments?.length > 0 && (
+                            <div className="mt-1 flex flex-wrap gap-1.5">
+                              {tx.attachments.map((att) => (
+                                <button
+                                  key={att.id}
+                                  type="button"
+                                  onClick={() => downloadFileFromApi(att.download_url, att.filename)}
+                                  className="inline-flex items-center gap-1 rounded-md bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-forest hover:bg-forest-soft"
+                                >
+                                  <Paperclip className="h-3 w-3" /> {att.filename}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3">
+                          <div className="text-xs font-semibold text-stone-700">{t(`txTypes.${tx.tx_type}`)}</div>
+                          <div className="text-[11px] uppercase text-stone-400">
+                            {tx.account_name || tx.payment_method}
+                          </div>
+                        </td>
+                        <td className={`py-3 text-right font-bold tabular-nums ${tx.status === "reversed" ? "text-stone-400 line-through" : isInflow ? "text-emerald-700" : "text-ink"}`}>
+                          {isInflow ? "+" : "-"} {formatMoney(tx.amount_minor, curr)}
+                        </td>
+                        <td className="py-3">
+                          <div className="flex flex-col gap-1 items-start">
+                            <StatusBadge status={tx.status} />
+                            {tx.mpesa_reference && tx.status === "confirmed" && (
+                              <StatusBadge status={tx.verification_status} />
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3 text-right">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => openTxDetails(tx.id)}
+                              className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100 hover:text-forest"
+                              title="View Ledger Details"
+                            >
+                              <Eye className="h-4 w-4" />
+                            </button>
+                            {tx.status === "confirmed" && (
+                              <button
+                                type="button"
+                                onClick={() => setAttachTarget(tx)}
+                                className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100 hover:text-forest"
+                                title="Attach Receipt"
+                              >
+                                <Paperclip className="h-4 w-4" />
+                              </button>
+                            )}
+                            {canReverse && tx.status === "confirmed" && (
+                              <button
+                                type="button"
+                                onClick={() => { setReverseTarget(tx); setReverseReason(""); }}
+                                className="rounded-lg p-1.5 text-stone-500 hover:bg-red-50 hover:text-red-700"
+                                title="Reverse Transaction"
+                              >
+                                <RotateCcw className="h-4 w-4" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : tab === "offline" ? (
+        <div className="card p-6">
+          <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+            <strong>Important:</strong> Offline entries and drafts are stored locally on this phone/browser and are <strong>not confirmed accounting records</strong> until synced with the server.
+          </div>
+          {pendingOps.length === 0 ? (
+            <div className="py-10 text-center text-sm text-stone-500">
+              No offline drafts or pending entries. Toggle &ldquo;Simulate Offline Mode&rdquo; in the top bar to test offline recording anytime!
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {pendingOps.map((op) => (
+                <div key={op.client_operation_id} className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-stone-200 bg-paper p-4">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-ink">{op.payload?.description || op.payload?.tx_type}</span>
+                      <StatusBadge status={op.status} />
+                    </div>
+                    <div className="mt-1 text-xs text-stone-600">
+                      Amount: <strong>{formatMoney(op.payload?.amount_minor || 0, curr)}</strong> · Method: {op.payload?.payment_method} · Created {op.created_at?.slice(0, 16).replace("T", " ")}
+                    </div>
+                    {op.error_message && (
+                      <div className="mt-1.5 text-xs font-semibold text-red-700">Attention: {op.error_message}</div>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button type="button" onClick={() => submitDraftToSync(op)} className="btn-primary text-xs">
+                      <RefreshCw className="h-3.5 w-3.5" /> {op.status === "draft" ? "Submit & Sync" : "Retry Sync"}
+                    </button>
+                    <button type="button" onClick={() => discardOfflineOp(op.client_operation_id)} className="btn-secondary text-xs text-red-700">
+                      <Trash2 className="h-3.5 w-3.5" /> Discard
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="card p-6 space-y-4">
+          <div className="rounded-xl border border-emerald-200 bg-forest-soft px-4 py-3 text-xs text-forest">
+            Every shop transaction automatically creates a balanced double-entry journal record below. Accountants and owners can review exact debit/credit postings or post manual adjustments.
+          </div>
+          {journalEntries.length === 0 ? (
+            <div className="py-8 text-center text-sm text-stone-500">No journal entries posted yet.</div>
+          ) : (
+            <div className="space-y-3">
+              {journalEntries.map((je) => (
+                <div key={je.id} className="rounded-2xl border border-stone-200 bg-paper p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 pb-2.5">
+                    <div>
+                      <span className="font-mono text-xs font-bold text-forest">{je.reference}</span>
+                      <span className="mx-2 text-stone-300">·</span>
+                      <span className="text-sm font-bold text-ink">{je.description}</span>
+                      <span className="ml-2 text-xs text-stone-500">({je.entry_date})</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <StatusBadge status={je.status} />
+                      {canPostJournal && je.status === "posted" && !je.reversed_by_entry_id && (
+                        <button
+                          type="button"
+                          onClick={() => { setReverseJournalTarget(je); setReverseJournalReason(""); }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-50"
+                        >
+                          <RotateCcw className="h-3 w-3" /> Reverse
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="mt-2.5 overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="text-[11px] uppercase text-stone-500">
+                        <tr>
+                          <th className="pb-1">Account</th>
+                          <th className="pb-1">Memo</th>
+                          <th className="pb-1 text-right">Debit</th>
+                          <th className="pb-1 text-right">Credit</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-stone-200/60">
+                        {je.lines.map((ln, idx) => (
+                          <tr key={idx}>
+                            <td className="py-1.5 font-semibold text-ink">{ln.account_name}</td>
+                            <td className="py-1.5 text-stone-500">{ln.memo || "-"}</td>
+                            <td className="py-1.5 text-right font-semibold tabular-nums">{ln.debit_minor ? formatMoney(ln.debit_minor, je.currency || curr) : "-"}</td>
+                            <td className="py-1.5 text-right font-semibold tabular-nums">{ln.credit_minor ? formatMoney(ln.credit_minor, je.currency || curr) : "-"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
