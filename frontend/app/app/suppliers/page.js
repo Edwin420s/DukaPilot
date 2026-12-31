@@ -105,3 +105,72 @@ export default function SuppliersPage() {
     }
   }
 
+  async function openStatement(sid) {
+    try {
+      const st = await apiRequest(`/businesses/${activeBusinessId}/suppliers/${sid}/statement`);
+      setStatement(st);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  async function handleRecordInvoice(e) {
+    e.preventDefault();
+    try {
+      await apiRequest(`/businesses/${activeBusinessId}/supplier-invoices`, {
+        method: "POST",
+        body: {
+          supplier_id: invForm.supplier_id,
+          invoice_number: invForm.invoice_number,
+          amount_minor: parseMajorToMinor(invForm.amount),
+          due_date: invForm.due_date,
+          product_id: invForm.product_id || null,
+          quantity: invForm.quantity ? parseInt(invForm.quantity, 10) : null,
+          notes: invForm.notes,
+        },
+      });
+      setInvOpen(false);
+      setInvForm((f) => ({ ...f, invoice_number: "", amount: "", product_id: "", quantity: "", notes: "" }));
+      triggerRefresh();
+      showToast("Supplier invoice recorded in payables ledger.");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  async function handleRemindSupplier(sup) {
+    try {
+      const res = await apiRequest(`/businesses/${activeBusinessId}/suppliers/${sup.id}/remind`, {
+        method: "POST",
+        body: { channel: "in_app" },
+      });
+      showToast(`Payment reminder scheduled for ${sup.name}: "${res.message_preview.slice(0, 65)}..."`);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight text-ink">Suppliers &amp; Stock Purchases</h1>
+          <p className="text-sm text-stone-500">
+            Track supplier bills, record partial payments, and compare wholesale unit prices before reordering.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => openQuickRecord("stock_purchase")} className="btn-secondary">
+            <PackagePlus className="h-4 w-4" /> Record Stock Purchase
+          </button>
+          {suppliers.length > 0 && (
+            <button type="button" onClick={() => setInvOpen(true)} className="btn-secondary">
+              <FilePlus2 className="h-4 w-4" /> Record Supplier Invoice
+            </button>
+          )}
+          <button type="button" onClick={() => setAddOpen(true)} className="btn-primary">
+            <Plus className="h-4 w-4" /> Add Supplier
+          </button>
+        </div>
+      </div>
+
