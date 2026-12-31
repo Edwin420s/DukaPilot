@@ -418,3 +418,138 @@ def _answer_deterministically(question: str, ctx: dict, language: str = "en") ->
             {"label": "Overdue credit", "value": _fmt_money(ovd, curr)},
         ]
 
+    elif any(w in q for w in ("profit", "margin", "earn", "making money", "product", "faida", "mauzo")):
+        rev = perf["total_revenue_minor"]
+        gp = perf["gross_profit_minor"]
+        exp = perf["operating_expenses_minor"]
+        net = perf["net_operating_result_minor"]
+        wd = perf["personal_withdrawals_minor"]
+        top_p = "\n".join(
+            f"• {p['product_name']}: {_fmt_money(p['gross_profit_minor'], curr)} profit ({p['margin_pct']}% margin, {p['units_sold']} sold)"
+            for p in ctx["top_products"][:4]
+        ) or "• Record sales linked to products to see product-level profit margins."
+        if language == "sw":
+            answer = (
+                f"Katika siku 30 zilizopita:\n"
+                f"• Mauzo jumla: {_fmt_money(rev, curr)}\n"
+                f"• Faida ghafi (baada ya gharama ya bidhaa): {_fmt_money(gp, curr)} ({perf['gross_margin_pct']}%)\n"
+                f"• Matumizi ya duka: {_fmt_money(exp, curr)}\n"
+                f"• **Faida halisi ya biashara: {_fmt_money(net, curr)}**\n"
+                f"• Pesa ulizotoa kwa matumizi binafsi (hazichanganywi na matumizi ya duka): {_fmt_money(wd, curr)}\n\n"
+                f"Bidhaa zinazoongoza kwa faida:\n{top_p}"
+            )
+        else:
+            answer = (
+                f"Over the last 30 days, your shop's financial performance is:\n"
+                f"• Total sales revenue: {_fmt_money(rev, curr)}\n"
+                f"• Gross profit (after cost of goods): {_fmt_money(gp, curr)} ({perf['gross_margin_pct']}%)\n"
+                f"• Shop operating expenses: {_fmt_money(exp, curr)}\n"
+                f"• **Net operating profit: {_fmt_money(net, curr)}**\n"
+                f"• Personal withdrawals (kept separate from shop expenses): {_fmt_money(wd, curr)}\n\n"
+                f"Top profit-making products:\n{top_p}"
+            )
+        evidence = [
+            {"label": "Sales Revenue (30d)", "value": _fmt_money(rev, curr)},
+            {"label": "Gross Profit", "value": _fmt_money(gp, curr)},
+            {"label": "Operating Expenses", "value": _fmt_money(exp, curr)},
+            {"label": "Net Operating Profit", "value": _fmt_money(net, curr)},
+            {"label": "Personal Withdrawals", "value": _fmt_money(wd, curr)},
+        ]
+
+    elif any(w in q for w in ("expense", "spending", "withdrawal", "cost", "matumizi", "gharama")):
+        exp_lines = "\n".join(
+            f"• {e['account_name']}: {_fmt_money(e['amount_minor'], curr)}"
+            for e in ctx["top_expenses"]
+        ) or "• No operating expenses recorded in this period."
+        if language == "sw":
+            answer = (
+                f"Matumizi ya uendeshaji wa duka (siku 30): **{_fmt_money(perf['operating_expenses_minor'], curr)}**.\n"
+                f"Matumizi binafsi/nyumbani yaliyotolewa dukani: **{_fmt_money(perf['personal_withdrawals_minor'], curr)}**.\n\n"
+                f"Mgawanyo mkubwa wa matumizi ya duka:\n{exp_lines}"
+            )
+        else:
+            answer = (
+                f"Shop operating expenses over the last 30 days totaled **{_fmt_money(perf['operating_expenses_minor'], curr)}**, "
+                f"while separate personal withdrawals totaled **{_fmt_money(perf['personal_withdrawals_minor'], curr)}**.\n\n"
+                f"Largest shop expense categories:\n{exp_lines}"
+            )
+        evidence = [
+            {"label": "Operating Expenses", "value": _fmt_money(perf["operating_expenses_minor"], curr)},
+            {"label": "Personal Withdrawals", "value": _fmt_money(perf["personal_withdrawals_minor"], curr)},
+        ]
+
+    else:
+        # Comprehensive daily decision summary & tomorrow's action plan
+        actions = "\n".join(
+            f"{idx + 1}. [{r['priority'].upper()}] {r['title']} — {r['action']}"
+            for idx, r in enumerate(ctx["active_recommendations"][:4])
+        ) or "1. Your books look steady — keep recording daily sales and check cash at close."
+        if language == "sw":
+            answer = (
+                f"Muhtasari wa biashara yako ({ctx['business_name']}):\n"
+                f"• Pesa zilizopo (Cash & M-Pesa): **{_fmt_money(fin['closing_cash_minor'], curr)}**\n"
+                f"• Salama kutumia kununua mzigo: **{_fmt_money(fin['safe_to_spend_on_stock_minor'], curr)}**\n"
+                f"• Madeni ya wateja: {_fmt_money(fin['outstanding_receivables_minor'], curr)} | Madeni ya wasambazaji: {_fmt_money(fin['outstanding_payables_minor'], curr)}\n"
+                f"• Faida halisi ya siku 30: {_fmt_money(perf['net_operating_result_minor'], curr)}\n\n"
+                f"Hatua muhimu za kuchukua:\n{actions}"
+            )
+        else:
+            answer = (
+                f"Here is your verified business position for **{ctx['business_name']}**:\n"
+                f"• Cash & M-Pesa balances: **{_fmt_money(fin['closing_cash_minor'], curr)}**\n"
+                f"• Safe to spend on restocking: **{_fmt_money(fin['safe_to_spend_on_stock_minor'], curr)}**\n"
+                f"• Customer credit owed to you: {_fmt_money(fin['outstanding_receivables_minor'], curr)} | Supplier bills owed: {_fmt_money(fin['outstanding_payables_minor'], curr)}\n"
+                f"• 30-day Net Operating Profit: {_fmt_money(perf['net_operating_result_minor'], curr)} (Personal withdrawals: {_fmt_money(perf['personal_withdrawals_minor'], curr)})\n\n"
+                f"Prioritized next actions:\n{actions}"
+            )
+        evidence = [
+            {"label": "Available Cash", "value": _fmt_money(fin["closing_cash_minor"], curr)},
+            {"label": "Safe Restock Budget", "value": _fmt_money(fin["safe_to_spend_on_stock_minor"], curr)},
+            {"label": "30d Net Operating Profit", "value": _fmt_money(perf["net_operating_result_minor"], curr)},
+        ]
+
+    return {
+        "answer": answer,
+        "supporting_evidence": evidence,
+        "data_completeness_warnings": caveats,
+    }
+
+
+def _call_claude_adapter(question: str, ctx: dict, language: str) -> tuple[str, int, int] | None:
+    """Optional Claude API provider adapter receiving strictly verified read-only aggregates."""
+    if not settings.anthropic_api_key:
+        return None
+    lang_note = "Respond in clear, natural Kiswahili." if language == "sw" else "Respond in clear, plain everyday English suitable for a non-technical shop owner."
+    system_prompt = (
+        "You are DukaPilot Business Advisor. You ONLY explain verified financial facts provided in the JSON context. "
+        "NEVER invent balances, NEVER execute payments, NEVER alter records, NEVER accuse anyone of fraud without evidence, "
+        "and NEVER treat missing records as zero. If data completeness warnings exist, explicitly mention them. "
+        f"Keep answers concise, practical, and focused on next business decisions. {lang_note}"
+    )
+    user_payload = f"Verified business snapshot (minor units = cents, divide by 100 for {ctx['currency']}):\n{json.dumps(ctx)}\n\nOwner question: {question}"
+    try:
+        with httpx.Client(timeout=12.0) as client:
+            resp = client.post(
+                "https://api.anthropic.com/v1/messages",
+                headers={
+                    "x-api-key": settings.anthropic_api_key,
+                    "anthropic-version": "2023-06-01",
+                    "content-type": "application/json",
+                },
+                json={
+                    "model": settings.anthropic_model,
+                    "max_tokens": 500,
+                    "system": system_prompt,
+                    "messages": [{"role": "user", "content": user_payload}],
+                },
+            )
+        if resp.status_code == 200:
+            data = resp.json()
+            text_parts = [blk.get("text", "") for blk in data.get("content", []) if blk.get("type") == "text"]
+            usage = data.get("usage", {})
+            return "\n".join(text_parts).strip(), int(usage.get("input_tokens", 0)), int(usage.get("output_tokens", 0))
+    except Exception:
+        return None
+    return None
+
+
