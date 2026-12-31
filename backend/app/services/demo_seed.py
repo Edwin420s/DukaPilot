@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 from sqlalchemy.orm import Session
 
+from app.core.database import system_rls_bypass
 from app.core.security import hash_password
 from app.models.entities import (
     AuditEvent,
@@ -15,7 +16,7 @@ from app.models.entities import (
     Supplier,
     User,
 )
-from app.services.billing_service import change_subscription_plan
+from app.services.billing_service import activate_demo_subscription
 from app.services.business_service import create_business_with_defaults, invite_team_member
 from app.services.intelligence_service import refresh_and_list_recommendations
 from app.services.inventory_service import create_product
@@ -31,6 +32,11 @@ DEMO_ADMIN_PASSWORD = "DukaPilotAdmin2027!"
 
 def ensure_demo_data(db: Session) -> dict:
     """Idempotently seeds a realistic, clearly labelled Kenyan minimart demo shop & platform admin."""
+    with system_rls_bypass(db):
+        return _ensure_demo_data_inner(db)
+
+
+def _ensure_demo_data_inner(db: Session) -> dict:
     admin = db.query(User).filter_by(email=DEMO_ADMIN_EMAIL).first()
     if not admin:
         admin = User(
@@ -83,8 +89,8 @@ def ensure_demo_data(db: Session) -> dict:
     biz.onboarding_completed = True
     db.commit()
 
-    # Upgrade demo shop to Growth plan so all features can be explored
-    change_subscription_plan(db, business=biz, user_id=owner.id, plan_code="growth", payment_method="mpesa")
+    # Activate Growth plan strictly for the clearly labelled demo shop (is_demo=True)
+    activate_demo_subscription(db, business=biz, user_id=owner.id, plan_code="growth")
 
     # Add a realistic shop assistant (cashier)
     invite_team_member(
@@ -457,6 +463,11 @@ def ensure_demo_data(db: Session) -> dict:
 
 def reset_demo_data(db: Session) -> dict:
     """Safely resets ONLY the clearly labelled demo business (is_demo=True) to a clean initial state."""
+    with system_rls_bypass(db):
+        return _reset_demo_data_inner(db)
+
+
+def _reset_demo_data_inner(db: Session) -> dict:
     from app.models.entities import (
         AccountingPeriod,
         Attachment,

@@ -9,13 +9,19 @@ from app.core.permissions import require_permission
 from app.core.security import current_user, verify_webhook_signature
 from app.models.entities import AuditEvent, Business, MpesaTransaction, Notification, SyncOperation, User
 from app.schemas.contracts import (
+    BillingWebhookIn,
     MpesaRecordIn,
     MpesaWebhookIn,
     NotificationPrefPatch,
     SubscriptionChangeIn,
     SyncBatchIn,
 )
-from app.services.billing_service import change_subscription_plan, get_billing_overview
+from app.services.billing_service import (
+    cancel_pending_invoice,
+    change_subscription_plan,
+    get_billing_overview,
+    process_billing_payment_webhook,
+)
 from app.services.mpesa_service import (
     get_mpesa_adapter_status,
     process_mpesa_provider_webhook,
@@ -252,7 +258,33 @@ def update_billing_plan(
         user_id=user.id,
         plan_code=payload.plan_code,
         payment_method=payload.payment_method,
+        payer_phone=payload.payer_phone,
     )
+
+
+@router.post("/businesses/{business_id}/billing/invoices/{invoice_id}/cancel")
+def cancel_billing_invoice(
+    business_id: str,
+    invoice_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    require_permission(db, user, business_id, "billing.manage")
+    biz = db.get(Business, business_id)
+    return cancel_pending_invoice(db, business=biz, user_id=user.id, invoice_id=invoice_id)
+
+
+@router.post("/billing/webhook")
+async def billing_payment_webhook(
+    request: Request,
+    payload: BillingWebhookIn,
+    x_billing_signature: str | None = Header(default=None, alias="X-Billing-Signature"),
+    db: Session = Depends(get_db),
+):
+    raw_bytes = await request.body()
+    if not verify_webhook_signature(raw_bytes, x_billing_signature or "", settings.billing_webhook_secret):
+        raise HTTPException(status_code=401, detail="Invalid billing webhook signature.")
+    return process_billing_payment_webhook(db, payload, payload.model_dump(mode="json"))
 
 
 @router.get("/businesses/{business_id}/audit-logs")

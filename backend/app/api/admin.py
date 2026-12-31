@@ -1,11 +1,13 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.core.database import get_db
+from app.core.database import get_db, system_rls_bypass
 from app.core.permissions import require_platform_admin
 from app.core.security import current_user
 from app.models.entities import User
+from app.schemas.contracts import AdminInvoiceConfirmIn
 from app.services.admin_service import get_platform_admin_overview
+from app.services.billing_service import confirm_invoice_payment_by_admin
 
 router = APIRouter()
 
@@ -13,7 +15,26 @@ router = APIRouter()
 @router.get("/admin/overview")
 def admin_overview(db: Session = Depends(get_db), user: User = Depends(current_user)):
     require_platform_admin(user)
-    return get_platform_admin_overview(db)
+    with system_rls_bypass(db):
+        return get_platform_admin_overview(db)
+
+
+@router.post("/admin/billing/invoices/{invoice_id}/confirm")
+def admin_confirm_billing_invoice(
+    invoice_id: str,
+    payload: AdminInvoiceConfirmIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    require_platform_admin(user)
+    return confirm_invoice_payment_by_admin(
+        db,
+        invoice_id=invoice_id,
+        admin_user_id=user.id,
+        payment_reference=payload.payment_reference,
+        amount_minor=payload.amount_minor,
+        notes=payload.notes,
+    )
 
 
 @router.patch("/admin/users/{target_user_id}/toggle-active")

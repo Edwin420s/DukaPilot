@@ -395,6 +395,21 @@ class NotificationPrefPatch(BaseModel):
 class SubscriptionChangeIn(BaseModel):
     plan_code: Literal["free", "starter", "growth", "business"]
     payment_method: Literal["mpesa", "card", "invoice"] = "mpesa"
+    payer_phone: str = Field(default="", max_length=32)
+
+
+class BillingWebhookIn(BaseModel):
+    invoice_number: str = Field(min_length=4, max_length=60)
+    amount_minor: int = Field(gt=0)
+    payment_reference: str = Field(min_length=3, max_length=120)
+    status: Literal["paid", "failed", "cancelled"] = "paid"
+    payer_phone: str = Field(default="", max_length=32)
+
+
+class AdminInvoiceConfirmIn(BaseModel):
+    payment_reference: str = Field(min_length=3, max_length=120)
+    amount_minor: int | None = Field(default=None, gt=0)
+    notes: str = Field(default="", max_length=300)
 
 
 class ContactInquiryIn(BaseModel):
