@@ -421,3 +421,118 @@ class Attachment(Base):
 # 6. INTELLIGENCE, AI, NOTIFICATIONS & INTEGRATIONS
 # ============================================================================
 
+class Recommendation(Base):
+    __tablename__ = "recommendations"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    code: Mapped[str] = mapped_column(String(80), index=True)
+    category: Mapped[str] = mapped_column(String(30))  # cash_flow|inventory|credit|expenses|reconciliation
+    title: Mapped[str] = mapped_column(String(200))
+    explanation: Mapped[str] = mapped_column(Text)
+    supporting_evidence: Mapped[str] = mapped_column(Text, default="{}")  # JSON
+    financial_impact_minor: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    confidence: Mapped[str] = mapped_column(String(20), default="high")
+    priority: Mapped[str] = mapped_column(String(20), default="medium")  # high|medium|low
+    required_user_action: Mapped[str] = mapped_column(String(300))
+    reassessment_condition: Mapped[str] = mapped_column(String(300), default="")
+    status: Mapped[str] = mapped_column(String(20), default="active")  # active|acknowledged|resolved|dismissed
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ModelRun(Base):
+    __tablename__ = "model_runs"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    provider: Mapped[str] = mapped_column(String(40))  # claude | deterministic_grounded
+    model_name: Mapped[str] = mapped_column(String(80))
+    question: Mapped[str] = mapped_column(Text)
+    response_summary: Mapped[str] = mapped_column(Text)
+    grounded_facts_json: Mapped[str] = mapped_column(Text, default="{}")
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(24), default="success")  # success|fallback|blocked|error
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    channel: Mapped[str] = mapped_column(String(20), default="in_app")
+    category: Mapped[str] = mapped_column(String(40), default="general")
+    title: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(Text)
+    severity: Mapped[str] = mapped_column(String(20), default="info")  # info|warning|critical
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class NotificationPreference(Base):
+    __tablename__ = "notification_preferences"
+    __table_args__ = (UniqueConstraint("business_id", "user_id", name="uq_notifpref_biz_user"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    daily_summary_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    low_stock_alerts: Mapped[bool] = mapped_column(Boolean, default=True)
+    overdue_debt_alerts: Mapped[bool] = mapped_column(Boolean, default=True)
+    supplier_due_alerts: Mapped[bool] = mapped_column(Boolean, default=True)
+    email_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    sms_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class MpesaTransaction(Base):
+    __tablename__ = "mpesa_transactions"
+    __table_args__ = (UniqueConstraint("business_id", "mpesa_receipt", name="uq_mpesa_biz_receipt"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    mpesa_receipt: Mapped[str] = mapped_column(String(64), index=True)
+    phone_number: Mapped[str] = mapped_column(String(32), default="")
+    payer_name: Mapped[str] = mapped_column(String(140), default="")
+    amount_minor: Mapped[int] = mapped_column(BigInteger)
+    tx_type: Mapped[str] = mapped_column(String(24), default="c2b_till")
+    # manually_recorded | customer_confirmed | provider_verified
+    verification_status: Mapped[str] = mapped_column(String(30), default="manually_recorded")
+    matched_transaction_id: Mapped[str | None] = mapped_column(ForeignKey("business_transactions.id"), nullable=True)
+    raw_payload_json: Mapped[str] = mapped_column(Text, default="{}")
+    transacted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SyncOperation(Base):
+    __tablename__ = "sync_operations"
+    __table_args__ = (UniqueConstraint("business_id", "client_operation_id", name="uq_sync_biz_client_op"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    client_operation_id: Mapped[str] = mapped_column(String(80), index=True)
+    operation_type: Mapped[str] = mapped_column(String(40))
+    payload_json: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default="confirmed")  # confirmed|rejected|conflict
+    result_resource_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    error_message: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    processed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class IdempotencyRecord(Base):
+    __tablename__ = "idempotency_records"
+    __table_args__ = (
+        UniqueConstraint("business_id", "idempotency_key", "endpoint", name="uq_idempotency_scope"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    idempotency_key: Mapped[str] = mapped_column(String(120), index=True)
+    endpoint: Mapped[str] = mapped_column(String(160))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    status_code: Mapped[int] = mapped_column(Integer, default=201)
+    response_json: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
