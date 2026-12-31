@@ -197,3 +197,98 @@ def generate_report_data(
             },
         }
 
+    if report_type == "trial_balance":
+        cum = compute_account_balances(db, business.id, end_date=p_end)
+        total_dr = 0
+        total_cr = 0
+        rows = []
+        for a in cum:
+            if a["debit_minor"] == 0 and a["credit_minor"] == 0:
+                continue
+            total_dr += a["debit_minor"]
+            total_cr += a["credit_minor"]
+            rows.append([a["code"], a["name"], a["category"].title(), _fmt(a["debit_minor"], curr), _fmt(a["credit_minor"], curr)])
+        rows.append(["", "TOTAL", "", _fmt(total_dr, curr), _fmt(total_cr, curr)])
+        return {
+            **base_meta,
+            "title": f"Trial Balance (As of {p_end.isoformat()})",
+            "columns": ["Code", "Account", "Category", "Total Debits", "Total Credits"],
+            "rows": rows,
+            "summary": {
+                "total_debits_minor": total_dr,
+                "total_credits_minor": total_cr,
+                "is_balanced": total_dr == total_cr,
+            },
+        }
+
+    if report_type == "customer_debt":
+        cr = get_credit_risk_analytics(db, business)
+        rows = [
+            [
+                d["customer_name"],
+                d["phone"] or "-",
+                _fmt(d["outstanding_minor"], curr),
+                _fmt(d["overdue_minor"], curr),
+                f"{d['max_days_overdue']}d" if d["max_days_overdue"] > 0 else "On time",
+                d["collection_priority"].title(),
+            ]
+            for d in cr["debtors"]
+        ]
+        return {
+            **base_meta,
+            "title": "Customer Debt & Receivables Report",
+            "columns": ["Customer", "Phone", "Total Owed", "Overdue", "Days Overdue", "Priority"],
+            "rows": rows,
+            "summary": cr,
+        }
+
+    if report_type == "supplier_payable":
+        sups = list_suppliers_with_balances(db, business.id)
+        rows = [
+            [
+                s["name"],
+                s["phone"] or "-",
+                _fmt(s["total_billed_minor"], curr),
+                _fmt(s["total_paid_minor"], curr),
+                _fmt(s["outstanding_payable_minor"], curr),
+                s["next_due_date"] or "-",
+            ]
+            for s in sups
+        ]
+        return {
+            **base_meta,
+            "title": "Supplier Payables Report",
+            "columns": ["Supplier", "Phone", "Total Billed", "Paid", "Balance Owed", "Next Due Date"],
+            "rows": rows,
+            "summary": {
+                "total_payables_minor": sum(s["outstanding_payable_minor"] for s in sups),
+                "total_overdue_minor": sum(s["overdue_payable_minor"] for s in sups),
+            },
+        }
+
+    if report_type == "inventory_valuation":
+        inv = get_inventory_summary(db, business.id)
+        rows = [
+            [
+                p["name"],
+                p["sku"] or "-",
+                f"{p['quantity_on_hand']} {p['unit']}",
+                _fmt(p["purchase_cost_minor"], curr),
+                _fmt(p["selling_price_minor"], curr),
+                _fmt(p["stock_value_minor"], curr),
+                "Low Stock" if p["is_low_stock"] else ("Slow Moving" if p["is_slow_moving"] else "Healthy"),
+            ]
+            for p in inv["products"]
+        ]
+        return {
+            **base_meta,
+            "title": "Inventory Valuation Report (Weighted Average Cost)",
+            "columns": ["Product", "SKU", "On Hand", "Avg Cost", "Sell Price", "Stock Cost Value", "Status"],
+            "rows": rows,
+            "summary": {
+                "total_units": inv["total_units"],
+                "total_cost_value_minor": inv["total_cost_value_minor"],
+                "total_retail_value_minor": inv["total_retail_value_minor"],
+            },
+        }
+
