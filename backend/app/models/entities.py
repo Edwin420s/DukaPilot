@@ -205,3 +205,114 @@ class JournalLine(Base):
 # 4. EXPENSES, CUSTOMERS, SUPPLIERS, INVENTORY & TRANSACTIONS
 # ============================================================================
 
+class ExpenseCategory(Base):
+    __tablename__ = "expense_categories"
+    __table_args__ = (UniqueConstraint("business_id", "name", name="uq_expcat_business_name"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    account_id: Mapped[str] = mapped_column(ForeignKey("financial_accounts.id"))
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Customer(Base):
+    __tablename__ = "customers"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    phone: Mapped[str] = mapped_column(String(40), default="")
+    email: Mapped[str] = mapped_column(String(255), default="")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    credit_limit_minor: Mapped[int] = mapped_column(BigInteger, default=0)  # 0 = unlimited
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Supplier(Base):
+    __tablename__ = "suppliers"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    phone: Mapped[str] = mapped_column(String(40), default="")
+    email: Mapped[str] = mapped_column(String(255), default="")
+    category: Mapped[str] = mapped_column(String(80), default="General Wholesale")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Product(Base):
+    __tablename__ = "products"
+    __table_args__ = (
+        CheckConstraint("purchase_cost_minor >= 0", name="ck_product_cost_nonneg"),
+        CheckConstraint("selling_price_minor >= 0", name="ck_product_price_nonneg"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(180))
+    sku: Mapped[str] = mapped_column(String(60), default="")
+    barcode: Mapped[str] = mapped_column(String(80), default="")
+    category: Mapped[str] = mapped_column(String(80), default="General")
+    unit: Mapped[str] = mapped_column(String(30), default="pcs")
+    purchase_cost_minor: Mapped[int] = mapped_column(BigInteger, default=0)  # weighted-average unit cost
+    selling_price_minor: Mapped[int] = mapped_column(BigInteger, default=0)
+    quantity_on_hand: Mapped[int] = mapped_column(Integer, default=0)
+    low_stock_threshold: Mapped[int] = mapped_column(Integer, default=5)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class BusinessTransaction(Base):
+    __tablename__ = "business_transactions"
+    __table_args__ = (
+        CheckConstraint("amount_minor > 0", name="ck_btx_amount_pos"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    reference: Mapped[str] = mapped_column(String(80), index=True)
+    # cash_sale | credit_sale | customer_payment | stock_purchase | supplier_payment | expense | owner_withdrawal | owner_contribution | account_transfer | other_income
+    tx_type: Mapped[str] = mapped_column(String(32), index=True)
+    amount_minor: Mapped[int] = mapped_column(BigInteger)
+    currency: Mapped[str] = mapped_column(String(3), default="KES")
+    tx_date: Mapped[date] = mapped_column(Date, default=today_utc, index=True)
+    payment_method: Mapped[str] = mapped_column(String(24), default="cash")  # cash|mpesa|bank|credit|other
+    account_id: Mapped[str | None] = mapped_column(ForeignKey("financial_accounts.id"), nullable=True)
+    counter_account_id: Mapped[str | None] = mapped_column(ForeignKey("financial_accounts.id"), nullable=True)
+    expense_category_id: Mapped[str | None] = mapped_column(ForeignKey("expense_categories.id"), nullable=True)
+    customer_id: Mapped[str | None] = mapped_column(ForeignKey("customers.id"), nullable=True)
+    supplier_id: Mapped[str | None] = mapped_column(ForeignKey("suppliers.id"), nullable=True)
+    product_id: Mapped[str | None] = mapped_column(ForeignKey("products.id"), nullable=True)
+    quantity: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    description: Mapped[str] = mapped_column(String(500), default="")
+    mpesa_reference: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # confirmed | manually_recorded | customer_confirmed | provider_verified
+    verification_status: Mapped[str] = mapped_column(String(30), default="confirmed")
+    status: Mapped[str] = mapped_column(String(20), default="confirmed")  # confirmed | reversed
+    source: Mapped[str] = mapped_column(String(30), default="web")
+    client_operation_id: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    journal_entry_id: Mapped[str] = mapped_column(ForeignKey("journal_entries.id"), index=True)
+    reversed_by_tx_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    reversal_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CreditSale(Base):
+    __tablename__ = "credit_sales"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    customer_id: Mapped[str] = mapped_column(ForeignKey("customers.id"), index=True)
+    transaction_id: Mapped[str] = mapped_column(ForeignKey("business_transactions.id"), index=True)
+    reference: Mapped[str] = mapped_column(String(80))
+    total_minor: Mapped[int] = mapped_column(BigInteger)
+    paid_minor: Mapped[int] = mapped_column(BigInteger, default=0)
+    due_date: Mapped[date] = mapped_column(Date, index=True)
+    status: Mapped[str] = mapped_column(String(20), default="unpaid")  # unpaid|partial|paid|disputed|written_off|reversed
+    dispute_note: Mapped[str] = mapped_column(Text, default="")
+    last_reminder_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
