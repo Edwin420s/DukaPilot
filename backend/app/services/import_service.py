@@ -173,3 +173,102 @@ def commit_csv_import(
                 create_product(db, business=business, user_id=user_id, payload=payload)
                 imported += 1
 
+            elif import_type == "transactions":
+                tx_type = row.get("type", "").lower()
+                if tx_type not in {"cash_sale", "expense", "stock_purchase", "owner_withdrawal", "owner_contribution", "other_income"}:
+                    raise ValueError(f"Unsupported type '{tx_type}'")
+                amt_minor = _parse_minor(row.get("amount", "0"))
+                if amt_minor <= 0:
+                    raise ValueError("Amount must be > 0")
+                tx_date = date.fromisoformat(row["date"]) if row.get("date") else datetime.now(timezone.utc).date()
+                pm = row.get("payment_method", "cash").lower() or "cash"
+                if pm not in ("cash", "mpesa", "bank", "other"):
+                    pm = "cash"
+                payload = SimpleNamespace(
+                    tx_type=tx_type,
+                    amount_minor=amt_minor,
+                    tx_date=tx_date,
+                    payment_method=pm,
+                    account_id=default_account_id,
+                    counter_account_id=None,
+                    expense_category_id=None,
+                    customer_id=None,
+                    credit_sale_id=None,
+                    supplier_id=None,
+                    supplier_invoice_id=None,
+                    product_id=None,
+                    quantity=None,
+                    unit_cost_minor=None,
+                    due_date=None,
+                    invoice_number=None,
+                    mpesa_reference=row.get("mpesa_reference") or None,
+                    verification_status="manually_recorded" if row.get("mpesa_reference") else "confirmed",
+                    description=row.get("description") or f"CSV Import: {tx_type}",
+                    reference=None,
+                    source="csv_import",
+                    client_operation_id=None,
+                )
+                record_business_transaction(
+                    db,
+                    business=business,
+                    user_id=user_id,
+                    user_role=user_role,
+                    payload=payload,
+                    commit=True,
+                )
+                imported += 1
+
+            elif import_type == "customers":
+                name = row.get("name", "")
+                if len(name) < 2:
+                    raise ValueError("Missing customer name")
+                db.add(
+                    Customer(
+                        business_id=business.id,
+                        name=name,
+                        phone=row.get("phone", ""),
+                        email=row.get("email", ""),
+                        credit_limit_minor=_parse_minor(row.get("credit_limit", "0")),
+                        notes=row.get("notes", ""),
+                    )
+                )
+                db.commit()
+                imported += 1
+
+            elif import_type == "suppliers":
+                name = row.get("name", "")
+                if len(name) < 2:
+                    raise ValueError("Missing supplier name")
+                db.add(
+                    Supplier(
+                        business_id=business.id,
+                        name=name,
+                        phone=row.get("phone", ""),
+                        email=row.get("email", ""),
+                        category=row.get("category") or "General Wholesale",
+                        notes=row.get("notes", ""),
+                    )
+                )
+                db.commit()
+                imported += 1
+        except Exception as exc:
+            db.rollback()
+            skipped += 1
+            errors.append({"row": idx, "error": str(exc)})
+
+    record_audit(
+        db,
+        business_id=business.id,
+        actor_user_id=user_id,
+        action="import.csv.committed",
+        resource_type="csv_import",
+        resource_id=business.id,
+        detail=f"type={import_type}; imported={imported}; skipped={skipped}",
+    )
+    db.commit()
+    return {
+        "import_type": import_type,
+        "imported_count": imported,
+        "skipped_count": skipped,
+        "errors": errors,
+    }
