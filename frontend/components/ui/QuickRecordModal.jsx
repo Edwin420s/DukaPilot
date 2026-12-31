@@ -164,3 +164,132 @@ export default function QuickRecordModal() {
   const currency = activeBusiness?.currency || "KES";
   const amountMinor = parseMajorToMinor(amount);
 
+  async function handleSubmit(e, saveAsDraft = false) {
+    e?.preventDefault();
+    setError("");
+    if (!activeBusinessId) return;
+    if (amountMinor <= 0) {
+      setError("Please enter an amount greater than 0.");
+      return;
+    }
+
+    const payload = {
+      tx_type: txType,
+      amount_minor: amountMinor,
+      tx_date: txDate,
+      payment_method: txType === "credit_sale" ? "credit" : paymentMethod,
+      account_id: txType === "credit_sale" || (txType === "stock_purchase" && paymentMethod === "credit") ? null : accountId || null,
+      counter_account_id: txType === "account_transfer" ? counterAccountId || null : null,
+      expense_category_id: txType === "expense" ? expenseCategoryId || null : null,
+      customer_id: txType === "credit_sale" || txType === "customer_payment" ? customerId || null : null,
+      supplier_id: txType === "stock_purchase" || txType === "supplier_payment" ? supplierId || null : null,
+      product_id: ["cash_sale", "credit_sale", "stock_purchase"].includes(txType) && productId ? productId : null,
+      quantity: ["cash_sale", "credit_sale", "stock_purchase"].includes(txType) && productId ? Math.max(1, parseInt(quantity || "1", 10)) : null,
+      due_date: txType === "credit_sale" || (txType === "stock_purchase" && paymentMethod === "credit") ? dueDate : null,
+      mpesa_reference: paymentMethod === "mpesa" && mpesaRef.trim() ? mpesaRef.trim().toUpperCase() : null,
+      description: description.trim() || activeMeta.label,
+      source: effectiveOnline ? "web" : "offline_sync",
+    };
+
+    if (saveAsDraft || !effectiveOnline) {
+      await saveOfflineOperation(activeBusinessId, payload, saveAsDraft ? "draft" : "pending_sync");
+      await refreshPendingOps(activeBusinessId);
+      setQuickRecordOpen(false);
+      showToast(
+        saveAsDraft
+          ? "Saved locally as a Draft. Review & submit anytime under Activity."
+          : "Saved offline (Pending Sync). It will sync automatically when your connection returns.",
+        "warning"
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await apiRequest(`/businesses/${activeBusinessId}/transactions`, {
+        method: "POST",
+        body: payload,
+        idempotencyKey: createOperationId(),
+      });
+      setQuickRecordOpen(false);
+      triggerRefresh();
+      showToast(`${activeMeta.label} (${formatMoney(amountMinor, currency)}) recorded and confirmed.`);
+    } catch (err) {
+      setError(err.message || "Could not record transaction. Please check your entries.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <Modal
+      open={quickRecordOpen}
+      onClose={() => setQuickRecordOpen(false)}
+      title={lang === "sw" ? "Rekodi Muamala wa Duka" : "Record Shop Activity"}
+      subtitle={
+        effectiveOnline
+          ? lang === "sw"
+            ? "Kila muamala unasasisha salio lako la pesa na faida mara moja."
+            : "Every entry updates your cash balances, working capital, and reports accurately."
+          : "You are offline — entries will be stored safely on this device as Pending Sync."
+      }
+      maxWidth="max-w-2xl"
+    >
+      {!effectiveOnline && (
+        <div className="mb-4 flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900">
+          <WifiOff className="h-4 w-4 shrink-0" />
+          <span>Offline Mode active: this entry will be queued locally as Pending Sync (not confirmed until synced).</span>
+        </div>
+      )}
+
+      {/* Action Type Picker */}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {RECORD_TYPES.map((item) => {
+          const Icon = item.icon;
+          const active = txType === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setTxType(item.id);
+                setError("");
+                if (item.id === "credit_sale") setPaymentMethod("credit");
+                else if (paymentMethod === "credit") setPaymentMethod("cash");
+              }}
+              className={`flex flex-col items-start gap-1.5 rounded-xl border p-3 text-left transition ${
+                active
+                  ? "border-forest bg-forest-soft text-forest shadow-sm"
+                  : "border-stone-200 bg-white text-stone-700 hover:border-stone-300 hover:bg-stone-50"
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              <span className="text-xs font-semibold leading-tight">{lang === "sw" ? item.sw : item.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <p className="mt-3 rounded-xl bg-stone-50 px-3.5 py-2 text-xs text-stone-600">{activeMeta.hint}</p>
+
+      <form onSubmit={(e) => handleSubmit(e, false)} className="mt-4 space-y-4">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label className="label-text">Amount ({currency})</label>
+            <input
+              type="number"
+              step="0.01"
+              min="0.01"
+              required
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              placeholder="e.g. 2500"
+              className="input-field text-lg font-bold tabular-nums"
+            />
+          </div>
+          <div>
+            <label className="label-text">Date</label>
+            <input type="date" value={txDate} onChange={(e) => setTxDate(e.target.value)} className="input-field" required />
+          </div>
+        </div>
+
