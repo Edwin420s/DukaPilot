@@ -7,7 +7,7 @@ from app.core.database import get_db
 from app.core.permissions import require_permission
 from app.core.security import current_user
 from app.models.entities import Business, ModelRun, Recommendation, User
-from app.schemas.contracts import AiAskIn, RecommendationPatch
+from app.schemas.contracts import AiAskIn, RecommendationPatch, SimulateWhatIfIn
 from app.services.analytics_service import (
     compute_working_capital,
     get_cash_flow_trends,
@@ -19,6 +19,10 @@ from app.services.intelligence_service import (
     ask_business_assistant,
     refresh_and_list_recommendations,
     serialize_recommendation,
+)
+from app.services.ml_forecasting_service import (
+    compute_cash_flow_forecast,
+    compute_shop_intelligence_story,
 )
 
 router = APIRouter()
@@ -74,6 +78,38 @@ def analytics_credit_risk(business_id: str, db: Session = Depends(get_db), user:
     require_permission(db, user, business_id, "analytics.view")
     biz = db.get(Business, business_id)
     return get_credit_risk_analytics(db, biz)
+
+
+@router.get("/businesses/{business_id}/intelligence/story")
+def intelligence_story(
+    business_id: str,
+    language: str = Query(default="en"),
+    horizon_days: int = Query(default=14, ge=7, le=30),
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    require_permission(db, user, business_id, "business.view")
+    biz = db.get(Business, business_id)
+    lang = "sw" if language.lower() == "sw" else "en"
+    return compute_shop_intelligence_story(db, biz, language=lang, horizon_days=horizon_days)
+
+
+@router.post("/businesses/{business_id}/intelligence/simulate")
+def intelligence_simulate(
+    business_id: str,
+    payload: SimulateWhatIfIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    require_permission(db, user, business_id, "business.view")
+    biz = db.get(Business, business_id)
+    return compute_cash_flow_forecast(
+        db,
+        biz,
+        horizon_days=payload.horizon_days,
+        planned_spend_minor=payload.planned_stock_spend_minor,
+        expected_credit_collected_minor=payload.expected_credit_collected_minor,
+    )
 
 
 @router.get("/businesses/{business_id}/insights")

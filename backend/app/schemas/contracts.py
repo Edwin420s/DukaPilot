@@ -325,6 +325,12 @@ class AiAskIn(BaseModel):
     language: Literal["en", "sw"] = "en"
 
 
+class SimulateWhatIfIn(BaseModel):
+    horizon_days: int = Field(default=14, ge=7, le=30)
+    planned_stock_spend_minor: int = Field(default=0, ge=0)
+    expected_credit_collected_minor: int = Field(default=0, ge=0)
+
+
 class RecommendationPatch(BaseModel):
     status: Literal["active", "acknowledged", "resolved", "dismissed"]
 
