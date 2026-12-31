@@ -17,8 +17,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
-      - run: ruff check app tests
-      - run: alembic upgrade head && alembic downgrade 0002_postgres_rls && alembic upgrade head && alembic downgrade base && alembic upgrade head
+      - run: ruff check app tests migrations
+      - run: alembic upgrade head && alembic downgrade 0003_payment_hardening && alembic upgrade head && alembic downgrade 0002_postgres_rls && alembic upgrade head && alembic downgrade base && alembic upgrade head
         env:
           DATABASE_URL: sqlite:///./ci_mig.db
       - run: pytest -v
@@ -56,12 +56,15 @@ jobs:
           DATABASE_URL: postgresql+psycopg://dukapilot:dukapilot_owner_ci_pw@127.0.0.1:5432/dukapilot
         run: |
           alembic upgrade head
+          alembic downgrade 0003_payment_hardening
+          alembic upgrade head
           alembic downgrade 0002_postgres_rls
           alembic upgrade head
       - name: Verify fail-closed PostgreSQL RLS under non-superuser dukapilot_app role
         working-directory: backend
         env:
           PG_ADMIN_URL: postgresql+psycopg://dukapilot:dukapilot_owner_ci_pw@127.0.0.1:5432/dukapilot
+          PG_SYS_URL: postgresql+psycopg://dukapilot_system:dukapilot_sys_change_in_prod@127.0.0.1:5432/dukapilot
           PG_APP_URL: postgresql+psycopg://dukapilot_app:dukapilot_app_change_in_prod@127.0.0.1:5432/dukapilot
         run: pytest -v tests/test_rls_and_csrf_security.py
 
