@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ArrowRight, KeyRound, ShieldCheck, Store } from "lucide-react";
-import { apiRequest, setStoredToken } from "@/lib/api";
+import { apiRequest } from "@/lib/api";
 import { useApp } from "@/lib/authContext";
 
 export default function LoginPage() {
@@ -32,7 +32,6 @@ export default function LoginPage() {
         setLoading(false);
         return;
       }
-      if (res.access_token) setStoredToken(res.access_token);
       await loadSession();
       router.push("/app");
     } catch (err) {

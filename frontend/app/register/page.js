@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ArrowRight } from "lucide-react";
-import { apiRequest, setStoredToken } from "@/lib/api";
+import { apiRequest } from "@/lib/api";
 import { useApp } from "@/lib/authContext";
 
 export default function RegisterPage() {
@@ -26,11 +26,10 @@ export default function RegisterPage() {
     setLoading(true);
     try {
       await apiRequest("/auth/register", { method: "POST", body: form });
-      const login = await apiRequest("/auth/login", {
+      await apiRequest("/auth/login", {
         method: "POST",
         body: { email: form.email, password: form.password },
       });
-      if (login.access_token) setStoredToken(login.access_token);
       await loadSession();
       router.push("/onboarding");
     } catch (err) {

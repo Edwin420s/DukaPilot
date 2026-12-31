@@ -1,28 +1,34 @@
-const TOKEN_STORAGE_KEY = "dukapilot_token";
+const CSRF_COOKIE_NAME = "dukapilot_csrf";
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "/api/v1";
+const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
-export function getStoredToken() {
-  if (typeof window === "undefined") return "";
-  return window.localStorage.getItem(TOKEN_STORAGE_KEY) || "";
-}
-
-export function setStoredToken(token) {
-  if (typeof window === "undefined") return;
-  if (token) {
-    window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
-  } else {
-    window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+export function getCsrfToken() {
+  if (typeof document === "undefined") return "";
+  const prefix = `${CSRF_COOKIE_NAME}=`;
+  const parts = document.cookie.split(";");
+  for (const raw of parts) {
+    const item = raw.trim();
+    if (item.startsWith(prefix)) {
+      return decodeURIComponent(item.slice(prefix.length));
+    }
   }
+  return "";
 }
 
 export async function apiRequest(path, options = {}) {
   const { method = "GET", body, headers = {}, idempotencyKey, isFormData = false } = options;
+  const upperMethod = method.toUpperCase();
   const reqHeaders = { ...headers };
 
-  const token = getStoredToken();
-  if (token && !reqHeaders.Authorization) {
-    reqHeaders.Authorization = `Bearer ${token}`;
+  // Browser authentication relies exclusively on HTTP-only server-managed session cookies.
+  // Attach double-submit CSRF token on all state-changing requests.
+  if (UNSAFE_METHODS.has(upperMethod) && !reqHeaders["X-CSRF-Token"]) {
+    const csrf = getCsrfToken();
+    if (csrf) {
+      reqHeaders["X-CSRF-Token"] = csrf;
+    }
   }
+
   if (!isFormData && body !== undefined && !reqHeaders["Content-Type"]) {
     reqHeaders["Content-Type"] = "application/json";
   }
@@ -31,7 +37,7 @@ export async function apiRequest(path, options = {}) {
   }
 
   const res = await fetch(`${API_BASE}${path}`, {
-    method,
+    method: upperMethod,
     headers: reqHeaders,
     credentials: "include",
     body: body === undefined ? undefined : isFormData ? body : JSON.stringify(body),
@@ -58,11 +64,9 @@ export async function apiRequest(path, options = {}) {
 }
 
 export async function downloadFileFromApi(downloadPath, fallbackFilename) {
-  const token = getStoredToken();
   const url = downloadPath.startsWith("/api/v1") ? downloadPath : `${API_BASE}${downloadPath}`;
   const res = await fetch(url, {
     credentials: "include",
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
   if (!res.ok) {
     throw new Error("Could not download file right now.");

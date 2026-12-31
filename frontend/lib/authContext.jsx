@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { apiRequest, setStoredToken } from "./api";
+import { apiRequest } from "./api";
 import { getTranslation } from "./i18n";
 import {
   clearAllOfflineData,
@@ -186,7 +186,6 @@ export function AppProvider({ children }) {
     } catch {
       // ignore
     }
-    setStoredToken("");
     await clearAllOfflineData();
     if (typeof window !== "undefined") {
       window.localStorage.removeItem(ACTIVE_BIZ_KEY);
@@ -199,7 +198,6 @@ export function AppProvider({ children }) {
 
   const demoSignIn = useCallback(async (role = "owner") => {
     const res = await apiRequest(`/auth/demo-login?role=${role}`, { method: "POST" });
-    if (res.access_token) setStoredToken(res.access_token);
     await loadSession();
     return res;
   }, [loadSession]);
