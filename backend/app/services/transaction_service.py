@@ -571,3 +571,154 @@ def record_business_transaction(
     return tx
 
 
+def reverse_business_transaction(
+    db: Session,
+    *,
+    business: Business,
+    user_id: str,
+    tx_id: str,
+    reason: str,
+) -> dict:
+    tx = (
+        db.query(BusinessTransaction)
+        .filter(BusinessTransaction.id == tx_id, BusinessTransaction.business_id == business.id)
+        .first()
+    )
+    if not tx:
+        raise HTTPException(status_code=404, detail="Transaction not found.")
+    if tx.status == "reversed":
+        raise HTTPException(status_code=409, detail="This transaction has already been reversed.")
+
+    # Guard sub-ledgers before reversing
+    if tx.tx_type == "credit_sale":
+        cs = db.query(CreditSale).filter_by(transaction_id=tx.id, business_id=business.id).first()
+        if cs:
+            if cs.paid_minor > 0:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Cannot reverse a credit sale that already has repayments applied. Reverse the customer repayment first.",
+                )
+            cs.status = "reversed"
+
+    elif tx.tx_type == "customer_payment":
+        # Restore open credit balance proportionally from most recently paid credit sales
+        to_restore = tx.amount_minor
+        cp = db.query(CustomerPayment).filter_by(transaction_id=tx.id, business_id=business.id).first()
+        if cp and cp.credit_sale_id:
+            cs = db.get(CreditSale, cp.credit_sale_id)
+            if cs:
+                dec = min(cs.paid_minor, to_restore)
+                cs.paid_minor -= dec
+                cs.status = "unpaid" if cs.paid_minor == 0 else "partial"
+                to_restore -= dec
+        if to_restore > 0 and tx.customer_id:
+            paid_sales = (
+                db.query(CreditSale)
+                .filter(
+                    CreditSale.business_id == business.id,
+                    CreditSale.customer_id == tx.customer_id,
+                    CreditSale.paid_minor > 0,
+                    CreditSale.status != "reversed",
+                )
+                .order_by(CreditSale.created_at.desc())
+                .all()
+            )
+            for cs in paid_sales:
+                if to_restore <= 0:
+                    break
+                dec = min(cs.paid_minor, to_restore)
+                cs.paid_minor -= dec
+                cs.status = "unpaid" if cs.paid_minor == 0 else "partial"
+                to_restore -= dec
+
+    elif tx.tx_type == "stock_purchase" and tx.payment_method == "credit":
+        inv = db.query(SupplierInvoice).filter_by(transaction_id=tx.id, business_id=business.id).first()
+        if inv:
+            if inv.paid_minor > 0:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Cannot reverse a supplier invoice that already has payments applied. Reverse the supplier payment first.",
+                )
+            inv.status = "reversed"
+
+    elif tx.tx_type == "supplier_payment":
+        to_restore = tx.amount_minor
+        sp = db.query(SupplierPayment).filter_by(transaction_id=tx.id, business_id=business.id).first()
+        if sp and sp.supplier_invoice_id:
+            inv = db.get(SupplierInvoice, sp.supplier_invoice_id)
+            if inv:
+                dec = min(inv.paid_minor, to_restore)
+                inv.paid_minor -= dec
+                inv.status = "unpaid" if inv.paid_minor == 0 else "partial"
+                to_restore -= dec
+        if to_restore > 0 and tx.supplier_id:
+            paid_invs = (
+                db.query(SupplierInvoice)
+                .filter(
+                    SupplierInvoice.business_id == business.id,
+                    SupplierInvoice.supplier_id == tx.supplier_id,
+                    SupplierInvoice.paid_minor > 0,
+                    SupplierInvoice.status != "reversed",
+                )
+                .order_by(SupplierInvoice.created_at.desc())
+                .all()
+            )
+            for inv in paid_invs:
+                if to_restore <= 0:
+                    break
+                dec = min(inv.paid_minor, to_restore)
+                inv.paid_minor -= dec
+                inv.status = "unpaid" if inv.paid_minor == 0 else "partial"
+                to_restore -= dec
+
+    # Reverse any stock movements linked to this transaction
+    movements = (
+        db.query(StockMovement)
+        .filter_by(transaction_id=tx.id, business_id=business.id)
+        .all()
+    )
+    for mv in movements:
+        prod = db.get(Product, mv.product_id)
+        if prod:
+            apply_stock_change(
+                db,
+                business=business,
+                product=prod,
+                user_id=user_id,
+                movement_type="adjustment",
+                quantity_delta=-mv.quantity_delta,
+                unit_cost_minor=mv.unit_cost_minor,
+                notes=f"Reversal of {tx.reference}: {reason}",
+            )
+
+    reversal_entry = reverse_journal_entry(
+        db,
+        business_id=business.id,
+        user_id=user_id,
+        entry_id=tx.journal_entry_id,
+        reason=reason,
+        commit=False,
+    )
+
+    tx.status = "reversed"
+    tx.reversed_by_tx_id = reversal_entry.id
+    tx.reversal_reason = reason
+
+    record_audit(
+        db,
+        business_id=business.id,
+        actor_user_id=user_id,
+        action="transaction.reversed",
+        resource_type="business_transaction",
+        resource_id=tx.id,
+        detail=f"ref={tx.reference}; reversal_entry={reversal_entry.id}; reason={reason}",
+        previous_state={"status": "confirmed"},
+        resulting_state={"status": "reversed", "reversal_reason": reason},
+    )
+    db.commit()
+    return {
+        "transaction_id": tx.id,
+        "status": "reversed",
+        "reversal_journal_entry_id": reversal_entry.id,
+        "reason": reason,
+    }
