@@ -357,3 +357,130 @@ def record_business_transaction(
         else:
             ver_status = "confirmed"
 
+    tx = BusinessTransaction(
+        business_id=business.id,
+        reference=ref,
+        tx_type=tx_type,
+        amount_minor=amount,
+        currency=business.currency,
+        tx_date=eff_date,
+        payment_method=payload.payment_method,
+        account_id=used_account_id,
+        counter_account_id=counter_account_id,
+        expense_category_id=exp_cat_id,
+        customer_id=customer.id if customer else None,
+        supplier_id=supplier.id if supplier else None,
+        product_id=product.id if product else None,
+        quantity=payload.quantity,
+        description=description,
+        mpesa_reference=(payload.mpesa_reference or "").strip() or None,
+        verification_status=ver_status,
+        status="confirmed",
+        source=payload.source or "web",
+        client_operation_id=payload.client_operation_id,
+        journal_entry_id=entry.id,
+        created_by=user_id,
+    )
+    db.add(tx)
+    db.flush()
+    entry.source_id = tx.id
+
+    # Apply inventory stock movement linked to transaction
+    if stock_delta_pending and product:
+        mtype, delta, u_cost = stock_delta_pending
+        apply_stock_change(
+            db,
+            business=business,
+            product=product,
+            user_id=user_id,
+            movement_type=mtype,
+            quantity_delta=delta,
+            unit_cost_minor=u_cost,
+            supplier_id=supplier.id if supplier else None,
+            transaction_id=tx.id,
+            movement_date=eff_date,
+            notes=description,
+        )
+
+    # Sub-ledger tracking for Customer Credit / Repayments / Supplier Invoices / Payments
+    if tx_type == "credit_sale" and customer:
+        due = payload.due_date or (eff_date + timedelta(days=7))
+        db.add(
+            CreditSale(
+                business_id=business.id,
+                customer_id=customer.id,
+                transaction_id=tx.id,
+                reference=ref,
+                total_minor=amount,
+                paid_minor=0,
+                due_date=due,
+                status="unpaid",
+            )
+        )
+
+    elif tx_type == "customer_payment" and customer:
+        db.add(
+            CustomerPayment(
+                business_id=business.id,
+                customer_id=customer.id,
+                credit_sale_id=payload.credit_sale_id,
+                transaction_id=tx.id,
+                amount_minor=amount,
+                payment_method=payload.payment_method,
+                account_id=used_account_id,
+                payment_date=eff_date,
+                notes=description[:300],
+                created_by=user_id,
+            )
+        )
+        # Apply repayment to specified credit sale or oldest unpaid credit sales (FIFO)
+        remaining = amount
+        if payload.credit_sale_id:
+            target = (
+                db.query(CreditSale)
+                .filter(
+                    CreditSale.id == payload.credit_sale_id,
+                    CreditSale.business_id == business.id,
+                    CreditSale.customer_id == customer.id,
+                )
+                .first()
+            )
+            sales_to_settle = [target] if target else []
+        else:
+            sales_to_settle = (
+                db.query(CreditSale)
+                .filter(
+                    CreditSale.business_id == business.id,
+                    CreditSale.customer_id == customer.id,
+                    CreditSale.status.in_(["unpaid", "partial", "disputed"]),
+                )
+                .order_by(CreditSale.due_date.asc(), CreditSale.created_at.asc())
+                .all()
+            )
+        for cs in sales_to_settle:
+            if remaining <= 0:
+                break
+            owed = max(cs.total_minor - cs.paid_minor, 0)
+            applied = min(owed, remaining)
+            if applied > 0:
+                cs.paid_minor += applied
+                remaining -= applied
+                cs.status = "paid" if cs.paid_minor >= cs.total_minor else "partial"
+
+    elif tx_type == "stock_purchase" and payload.payment_method == "credit" and supplier:
+        due = payload.due_date or (eff_date + timedelta(days=14))
+        inv_num = (payload.invoice_number or "").strip() or ref
+        db.add(
+            SupplierInvoice(
+                business_id=business.id,
+                supplier_id=supplier.id,
+                transaction_id=tx.id,
+                invoice_number=inv_num,
+                total_minor=amount,
+                paid_minor=0,
+                due_date=due,
+                status="unpaid",
+                notes=description,
+            )
+        )
+
