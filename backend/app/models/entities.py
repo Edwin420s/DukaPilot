@@ -497,9 +497,13 @@ class MpesaTransaction(Base):
     payer_name: Mapped[str] = mapped_column(String(140), default="")
     amount_minor: Mapped[int] = mapped_column(BigInteger)
     tx_type: Mapped[str] = mapped_column(String(24), default="c2b_till")
-    # manually_recorded | customer_confirmed | provider_verified
+    # manually_recorded | customer_confirmed | verification_pending | provider_verified | mismatch_flagged
     verification_status: Mapped[str] = mapped_column(String(30), default="manually_recorded")
     matched_transaction_id: Mapped[str | None] = mapped_column(ForeignKey("business_transactions.id"), nullable=True)
+    conversation_id: Mapped[str] = mapped_column(String(120), default="")
+    originator_conversation_id: Mapped[str] = mapped_column(String(120), default="")
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    mismatch_reason: Mapped[str] = mapped_column(Text, default="")
     raw_payload_json: Mapped[str] = mapped_column(Text, default="{}")
     transacted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -577,9 +581,15 @@ class BillingInvoice(Base):
     plan_code: Mapped[str] = mapped_column(String(24))
     amount_minor: Mapped[int] = mapped_column(BigInteger)
     currency: Mapped[str] = mapped_column(String(3), default="KES")
-    status: Mapped[str] = mapped_column(String(20), default="paid")
+    # pending_payment | awaiting_payment | paid | failed | cancelled | expired
+    status: Mapped[str] = mapped_column(String(24), default="pending_payment")
     payment_method: Mapped[str] = mapped_column(String(30), default="mpesa")
+    checkout_request_id: Mapped[str] = mapped_column(String(120), default="")
+    payment_reference: Mapped[str] = mapped_column(String(120), default="")
+    payer_phone: Mapped[str] = mapped_column(String(32), default="")
+    provider_payload_json: Mapped[str] = mapped_column(Text, default="{}")
     issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
@@ -617,6 +627,7 @@ class OutboxEvent(Base):
     payload_json: Mapped[str] = mapped_column(Text, default="{}")
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
