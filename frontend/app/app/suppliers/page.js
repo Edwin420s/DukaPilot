@@ -410,3 +410,106 @@ export default function SuppliersPage() {
       </Modal>
 
       {/* Record Supplier Invoice Modal */}
+      <Modal
+        open={invOpen}
+        onClose={() => setInvOpen(false)}
+        title="Record Supplier Invoice (Credit Bill)"
+        subtitle="Logs an unpaid wholesaler bill into Accounts Payable and updates stock if a product is selected."
+      >
+        <form onSubmit={handleRecordInvoice} className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label-text">Supplier</label>
+              <select
+                required
+                value={invForm.supplier_id}
+                onChange={(e) => setInvForm({ ...invForm, supplier_id: e.target.value })}
+                className="input-field"
+              >
+                {suppliers.map((s) => (
+                  <option key={s.id} value={s.id}>{s.name}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="label-text">Invoice Number</label>
+              <input
+                required
+                type="text"
+                value={invForm.invoice_number}
+                onChange={(e) => setInvForm({ ...invForm, invoice_number: e.target.value })}
+                placeholder="e.g. INV-2026-904"
+                className="input-field uppercase"
+              />
+            </div>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label-text">Invoice Total ({curr})</label>
+              <input
+                required
+                type="number"
+                step="0.01"
+                min="1"
+                value={invForm.amount}
+                onChange={(e) => setInvForm({ ...invForm, amount: e.target.value })}
+                className="input-field font-bold tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="label-text">Payment Due Date</label>
+              <input
+                required
+                type="date"
+                value={invForm.due_date}
+                onChange={(e) => setInvForm({ ...invForm, due_date: e.target.value })}
+                className="input-field"
+              />
+            </div>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label-text">Stock Product (optional)</label>
+              <select
+                value={invForm.product_id}
+                onChange={(e) => setInvForm({ ...invForm, product_id: e.target.value })}
+                className="input-field"
+              >
+                <option value="">General stock / no single item</option>
+                {products.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="label-text">Units Delivered (if product chosen)</label>
+              <input
+                type="number"
+                min="1"
+                disabled={!invForm.product_id}
+                value={invForm.quantity}
+                onChange={(e) => setInvForm({ ...invForm, quantity: e.target.value })}
+                placeholder="e.g. 20"
+                className="input-field tabular-nums"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="label-text">Notes (optional)</label>
+            <input
+              type="text"
+              value={invForm.notes}
+              onChange={(e) => setInvForm({ ...invForm, notes: e.target.value })}
+              placeholder="e.g. 7-day wholesale credit terms"
+              className="input-field"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setInvOpen(false)} className="btn-secondary">Cancel</button>
+            <button type="submit" className="btn-primary">Save Supplier Invoice</button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}
