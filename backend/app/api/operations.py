@@ -207,3 +207,100 @@ def get_notification_prefs(business_id: str, db: Session = Depends(get_db), user
     }
 
 
+@router.patch("/businesses/{business_id}/notifications/preferences")
+def update_notification_prefs(
+    business_id: str,
+    payload: NotificationPrefPatch,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    require_permission(db, user, business_id, "business.view")
+    pref = get_or_create_preferences(db, business_id, user.id)
+    for k, v in payload.model_dump(exclude_unset=True).items():
+        setattr(pref, k, v)
+    db.commit()
+    db.refresh(pref)
+    return {
+        "daily_summary_enabled": pref.daily_summary_enabled,
+        "low_stock_alerts": pref.low_stock_alerts,
+        "overdue_debt_alerts": pref.overdue_debt_alerts,
+        "supplier_due_alerts": pref.supplier_due_alerts,
+        "email_enabled": pref.email_enabled,
+        "sms_enabled": pref.sms_enabled,
+    }
+
+
+@router.get("/businesses/{business_id}/billing")
+def billing_overview(business_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    require_permission(db, user, business_id, "business.view")
+    biz = db.get(Business, business_id)
+    return get_billing_overview(db, biz)
+
+
+@router.post("/businesses/{business_id}/billing/plan")
+def update_billing_plan(
+    business_id: str,
+    payload: SubscriptionChangeIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    require_permission(db, user, business_id, "billing.manage")
+    biz = db.get(Business, business_id)
+    return change_subscription_plan(
+        db,
+        business=biz,
+        user_id=user.id,
+        plan_code=payload.plan_code,
+        payment_method=payload.payment_method,
+    )
+
+
+@router.get("/businesses/{business_id}/audit-logs")
+def list_audit_logs(business_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    require_permission(db, user, business_id, "audit.view")
+    rows = (
+        db.query(AuditEvent, User.full_name, User.email)
+        .join(User, User.id == AuditEvent.actor_user_id)
+        .filter(AuditEvent.business_id == business_id)
+        .order_by(AuditEvent.created_at.desc())
+        .limit(100)
+        .all()
+    )
+    return [
+        {
+            "id": ev.id,
+            "actor_name": fname,
+            "actor_email": email,
+            "action": ev.action,
+            "resource_type": ev.resource_type,
+            "resource_id": ev.resource_id,
+            "detail": ev.detail,
+            "request_id": ev.request_id,
+            "created_at": ev.created_at.isoformat(),
+        }
+        for ev, fname, email in rows
+    ]
+
+
+@router.get("/businesses/{business_id}/export-all")
+def export_business_data_portability(
+    business_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Kenya DPA 2019 data portability export for the business owner."""
+    require_permission(db, user, business_id, "business.manage")
+    from app.services.customer_service import list_customers_with_balances
+    from app.services.inventory_service import get_inventory_summary
+    from app.services.ledger_service import compute_account_balances
+    from app.services.supplier_service import list_suppliers_with_balances
+
+    biz = db.get(Business, business_id)
+    return {
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "business": {"id": biz.id, "name": biz.name, "location": biz.location, "currency": biz.currency},
+        "accounts": compute_account_balances(db, business_id),
+        "customers": list_customers_with_balances(db, business_id),
+        "suppliers": list_suppliers_with_balances(db, business_id),
+        "inventory": get_inventory_summary(db, business_id)["products"],
+    }
