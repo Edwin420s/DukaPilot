@@ -384,3 +384,102 @@ export default function QuickRecordModal() {
           </div>
         )}
 
+        {/* Payment Method & Account */}
+        {txType !== "credit_sale" && (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label-text">How was money moved?</label>
+              <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)} className="input-field">
+                <option value="cash">Cash</option>
+                <option value="mpesa">M-Pesa</option>
+                <option value="bank">Bank Transfer</option>
+                {txType === "stock_purchase" && <option value="credit">On Supplier Credit (Pay Later)</option>}
+              </select>
+            </div>
+
+            {!(txType === "stock_purchase" && paymentMethod === "credit") && (
+              <div>
+                <label className="label-text">{txType === "account_transfer" ? "From Account" : "Money Account"}</label>
+                <select value={accountId} onChange={(e) => setAccountId(e.target.value)} className="input-field">
+                  {accounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name} ({formatMoney(a.balance_minor, currency)})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+        )}
+
+        {txType === "account_transfer" && (
+          <div>
+            <label className="label-text">To Account</label>
+            <select value={counterAccountId} onChange={(e) => setCounterAccountId(e.target.value)} className="input-field">
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name} ({formatMoney(a.balance_minor, currency)})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {paymentMethod === "mpesa" && txType !== "credit_sale" && (
+          <div>
+            <label className="label-text">M-Pesa Reference Code (optional)</label>
+            <input
+              type="text"
+              value={mpesaRef}
+              onChange={(e) => setMpesaRef(e.target.value)}
+              placeholder="e.g. SJP48K2M1Q"
+              className="input-field uppercase"
+            />
+            <p className="mt-1 text-[11px] text-stone-500">
+              Manually typed M-Pesa codes are marked &ldquo;Manually Recorded&rdquo; until verified via M-Pesa settlement.
+            </p>
+          </div>
+        )}
+
+        <div>
+          <label className="label-text">Short Note</label>
+          <input
+            type="text"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="e.g. Morning counter sales, Electricity tokens, School fees withdrawal..."
+            className="input-field"
+          />
+        </div>
+
+        {error && (
+          <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
+            {error}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-200 pt-4">
+          <button
+            type="button"
+            onClick={() => handleSubmit(null, true)}
+            className="btn-secondary"
+          >
+            Save as Draft
+          </button>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => setQuickRecordOpen(false)} className="btn-secondary">
+              Cancel
+            </button>
+            <button type="submit" disabled={submitting} className="btn-primary">
+              {submitting
+                ? "Saving..."
+                : effectiveOnline
+                ? `Confirm ${amountMinor > 0 ? formatMoney(amountMinor, currency) : ""}`
+                : "Queue Offline (Pending Sync)"}
+            </button>
+          </div>
+        </div>
+      </form>
+    </Modal>
+  );
+}
