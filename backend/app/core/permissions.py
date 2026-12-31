@@ -108,3 +108,44 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
 CASHIER_ALLOWED_TX_TYPES = {"cash_sale", "credit_sale", "customer_payment", "expense"}
 
 
+def require_permission(
+    db: Session,
+    user: User,
+    business_id: str,
+    permission: str,
+) -> Membership:
+    membership = (
+        db.query(Membership)
+        .filter(
+            Membership.user_id == user.id,
+            Membership.business_id == business_id,
+            Membership.status == "active",
+        )
+        .first()
+    )
+    if not membership:
+        db.add(
+            SecurityEvent(
+                user_id=user.id,
+                event_type="cross_tenant_denied",
+                detail=f"Attempted access to business_id={business_id} permission={permission}",
+            )
+        )
+        db.commit()
+        raise HTTPException(status_code=404, detail="Business not found")
+
+    allowed = ROLE_PERMISSIONS.get(membership.role, set())
+    if permission not in allowed:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Your role ({membership.role}) does not have permission for this action.",
+        )
+
+    set_tenant_context(db, business_id)
+    return membership
+
+
+def require_platform_admin(user: User) -> User:
+    if not user.is_platform_admin:
+        raise HTTPException(status_code=403, detail="Platform administrator access required.")
+    return user
