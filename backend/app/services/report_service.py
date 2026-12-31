@@ -400,3 +400,98 @@ def render_xlsx_bytes(report: dict) -> bytes:
     return out.getvalue()
 
 
+def render_pdf_bytes(report: dict) -> bytes:
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=18 * mm, bottomMargin=18 * mm)
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle("DPTitle", parent=styles["Heading1"], textColor=colors.HexColor("#17211D"), fontSize=16, spaceAfter=4)
+    meta_style = ParagraphStyle("DPMeta", parent=styles["Normal"], textColor=colors.HexColor("#52605A"), fontSize=9, spaceAfter=12)
+    foot_style = ParagraphStyle("DPFoot", parent=styles["Normal"], textColor=colors.HexColor("#6B7280"), fontSize=8, spaceBefore=14)
+
+    story = [
+        Paragraph(f"DukaPilot — {report['title']}", title_style),
+        Paragraph(
+            f"<b>{report['business_name']}</b> &nbsp;|&nbsp; Period: {report['period_start']} to {report['period_end']} &nbsp;|&nbsp; Currency: {report['currency']}",
+            meta_style,
+        ),
+    ]
+
+    table_data = [report["columns"]] + (report["rows"] if report["rows"] else [["No recorded entries for this period"] + [""] * (len(report["columns"]) - 1)])
+    t = Table(table_data, repeatRows=1)
+    t.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#245B45")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F6F7F4")]),
+        ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#D6DBD7")),
+        ("TOPPADDING", (0, 0), (-1, -1), 6),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+        ("LEFTPADDING", (0, 0), (-1, -1), 7),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+    ]))
+    story.append(t)
+    story.append(Spacer(1, 10))
+    story.append(Paragraph(
+        f"Generated directly from verified double-entry accounting records on {report['generated_at'][:19]} UTC. DukaPilot Financial Control Platform.",
+        foot_style,
+    ))
+    doc.build(story)
+    return buf.getvalue()
+
+
+def create_and_store_report_export(
+    db: Session,
+    *,
+    business: Business,
+    user_id: str,
+    report_type: str,
+    export_format: str,
+    period_start: date | None,
+    period_end: date | None,
+) -> tuple[ReportExport, dict]:
+    today = datetime.now(timezone.utc).date()
+    p_end = period_end or today
+    p_start = period_start or (p_end - timedelta(days=29))
+
+    report_data = generate_report_data(db, business=business, report_type=report_type, period_start=p_start, period_end=p_end)
+
+    ext = export_format
+    storage_key = f"reports/{business.id}/{report_type}_{uuid.uuid4().hex[:10]}.{ext}"
+    full_path = settings.storage_path / storage_key
+    full_path.parent.mkdir(parents=True, exist_ok=True)
+
+    if export_format == "csv":
+        full_path.write_bytes(render_csv_bytes(report_data))
+    elif export_format == "xlsx":
+        full_path.write_bytes(render_xlsx_bytes(report_data))
+    elif export_format == "pdf":
+        full_path.write_bytes(render_pdf_bytes(report_data))
+    else:
+        import json
+        full_path.write_text(json.dumps(report_data, indent=2, default=str), encoding="utf-8")
+
+    exp = ReportExport(
+        business_id=business.id,
+        report_type=report_type,
+        export_format=export_format,
+        period_start=p_start,
+        period_end=p_end,
+        status="completed",
+        storage_key=storage_key,
+        requested_by=user_id,
+    )
+    db.add(exp)
+    db.flush()
+    record_audit(
+        db,
+        business_id=business.id,
+        actor_user_id=user_id,
+        action="report.exported",
+        resource_type="report_export",
+        resource_id=exp.id,
+        detail=f"type={report_type}; format={export_format}",
+    )
+    db.commit()
+    db.refresh(exp)
+    return exp, report_data
