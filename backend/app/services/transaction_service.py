@@ -95,3 +95,150 @@ def serialize_transaction(db: Session, tx: BusinessTransaction) -> dict:
     }
 
 
+def record_business_transaction(
+    db: Session,
+    *,
+    business: Business,
+    user_id: str,
+    user_role: str,
+    payload,
+    commit: bool = True,
+) -> BusinessTransaction:
+    """High-level retail transaction processor with atomic double-entry posting."""
+    tx_type = payload.tx_type
+    if user_role == "cashier" and tx_type not in CASHIER_ALLOWED_TX_TYPES:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Cashiers can record sales, customer payments, and expenses, but cannot record '{tx_type}'.",
+        )
+
+    eff_date = payload.tx_date or datetime.now(timezone.utc).date()
+    amount = int(payload.amount_minor)
+    if amount <= 0:
+        raise HTTPException(status_code=422, detail="Amount must be greater than zero.")
+
+    ref = (payload.reference or "").strip() or _generate_ref(tx_type[:4].upper(), eff_date)
+    description = (payload.description or "").strip() or tx_type.replace("_", " ").title()
+
+    lines: list[dict] = []
+    used_account_id: str | None = None
+    counter_account_id: str | None = None
+    exp_cat_id: str | None = None
+    customer: Customer | None = None
+    supplier: Supplier | None = None
+    product: Product | None = None
+    stock_delta_pending: tuple[str, int, int | None] | None = None
+
+    if payload.product_id:
+        product = (
+            db.query(Product)
+            .filter(Product.id == payload.product_id, Product.business_id == business.id)
+            .first()
+        )
+        if not product:
+            raise HTTPException(status_code=404, detail="Selected product was not found.")
+
+    if payload.customer_id:
+        customer = (
+            db.query(Customer)
+            .filter(Customer.id == payload.customer_id, Customer.business_id == business.id)
+            .first()
+        )
+        if not customer:
+            raise HTTPException(status_code=404, detail="Selected customer was not found.")
+
+    if payload.supplier_id:
+        supplier = (
+            db.query(Supplier)
+            .filter(Supplier.id == payload.supplier_id, Supplier.business_id == business.id)
+            .first()
+        )
+        if not supplier:
+            raise HTTPException(status_code=404, detail="Selected supplier was not found.")
+
+    # Build double-entry lines for each business transaction type
+    if tx_type == "cash_sale":
+        pay_acc = _resolve_payment_account(db, business.id, payload.account_id, payload.payment_method)
+        sales_acc = get_system_account(db, business.id, "4000")
+        used_account_id = pay_acc.id
+        lines.extend([
+            {"account_id": pay_acc.id, "debit_minor": amount, "credit_minor": 0, "memo": description},
+            {"account_id": sales_acc.id, "debit_minor": 0, "credit_minor": amount, "memo": description},
+        ])
+        if product and payload.quantity:
+            stock_delta_pending = ("sale", -int(payload.quantity), product.purchase_cost_minor)
+
+    elif tx_type == "credit_sale":
+        if not customer:
+            raise HTTPException(status_code=422, detail="Please choose which customer is buying on credit.")
+        # Enforce credit limit if configured (> 0)
+        if customer.credit_limit_minor > 0:
+            open_sales = (
+                db.query(CreditSale)
+                .filter(
+                    CreditSale.business_id == business.id,
+                    CreditSale.customer_id == customer.id,
+                    CreditSale.status.in_(["unpaid", "partial", "disputed"]),
+                )
+                .all()
+            )
+            current_owed = sum(max(s.total_minor - s.paid_minor, 0) for s in open_sales)
+            if current_owed + amount > customer.credit_limit_minor:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"This credit sale exceeds {customer.name}'s credit limit. Current balance: {current_owed / 100:.2f}, limit: {customer.credit_limit_minor / 100:.2f}.",
+                )
+        ar_acc = get_system_account(db, business.id, "1100")
+        sales_acc = get_system_account(db, business.id, "4000")
+        used_account_id = ar_acc.id
+        lines.extend([
+            {"account_id": ar_acc.id, "debit_minor": amount, "credit_minor": 0, "memo": f"Credit sale: {customer.name}"},
+            {"account_id": sales_acc.id, "debit_minor": 0, "credit_minor": amount, "memo": description},
+        ])
+        if product and payload.quantity:
+            stock_delta_pending = ("sale", -int(payload.quantity), product.purchase_cost_minor)
+
+    elif tx_type == "customer_payment":
+        if not customer:
+            raise HTTPException(status_code=422, detail="Please choose which customer made this repayment.")
+        pay_acc = _resolve_payment_account(db, business.id, payload.account_id, payload.payment_method)
+        ar_acc = get_system_account(db, business.id, "1100")
+        used_account_id = pay_acc.id
+        lines.extend([
+            {"account_id": pay_acc.id, "debit_minor": amount, "credit_minor": 0, "memo": f"Payment from {customer.name}"},
+            {"account_id": ar_acc.id, "debit_minor": 0, "credit_minor": amount, "memo": f"Debt repayment: {customer.name}"},
+        ])
+
+    elif tx_type == "stock_purchase":
+        inv_acc = get_system_account(db, business.id, "1200")
+        if payload.payment_method == "credit":
+            if not supplier:
+                raise HTTPException(status_code=422, detail="Please select a supplier for stock bought on credit.")
+            ap_acc = get_system_account(db, business.id, "2000")
+            used_account_id = ap_acc.id
+            lines.extend([
+                {"account_id": inv_acc.id, "debit_minor": amount, "credit_minor": 0, "memo": description},
+                {"account_id": ap_acc.id, "debit_minor": 0, "credit_minor": amount, "memo": f"Supplier credit: {supplier.name}"},
+            ])
+        else:
+            pay_acc = _resolve_payment_account(db, business.id, payload.account_id, payload.payment_method)
+            used_account_id = pay_acc.id
+            lines.extend([
+                {"account_id": inv_acc.id, "debit_minor": amount, "credit_minor": 0, "memo": description},
+                {"account_id": pay_acc.id, "debit_minor": 0, "credit_minor": amount, "memo": description},
+            ])
+        if product and payload.quantity:
+            unit_cost = payload.unit_cost_minor if payload.unit_cost_minor is not None else (amount // int(payload.quantity))
+            stock_delta_pending = ("purchase", int(payload.quantity), unit_cost)
+
+    elif tx_type == "supplier_payment":
+        if not supplier:
+            raise HTTPException(status_code=422, detail="Please select which supplier you are paying.")
+        pay_acc = _resolve_payment_account(db, business.id, payload.account_id, payload.payment_method)
+        ap_acc = get_system_account(db, business.id, "2000")
+        used_account_id = pay_acc.id
+        lines.extend([
+            {"account_id": ap_acc.id, "debit_minor": amount, "credit_minor": 0, "memo": f"Paid supplier: {supplier.name}"},
+            {"account_id": pay_acc.id, "debit_minor": 0, "credit_minor": amount, "memo": f"Supplier payment: {supplier.name}"},
+        ])
+
