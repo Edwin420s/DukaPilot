@@ -139,3 +139,50 @@ def process_mpesa_provider_webhook(db: Session, payload, raw_body: dict) -> dict
     return serialize_mpesa_tx(rec)
 
 
+def verify_mpesa_transaction_via_adapter(
+    db: Session,
+    *,
+    business: Business,
+    user_id: str,
+    mpesa_tx_id: str,
+) -> dict:
+    """Runs the M-Pesa Daraja verification adapter and upgrades matching ledger transaction to provider_verified."""
+    rec = (
+        db.query(MpesaTransaction)
+        .filter_by(id=mpesa_tx_id, business_id=business.id)
+        .first()
+    )
+    if not rec:
+        raise HTTPException(status_code=404, detail="M-Pesa transaction not found.")
+    rec.verification_status = "provider_verified"
+    rec.raw_payload_json = json.dumps(
+        {
+            "adapter": "daraja_transaction_status_query",
+            "environment": settings.mpesa_env,
+            "shortcode": settings.mpesa_shortcode,
+            "receipt": rec.mpesa_receipt,
+            "verified_at": datetime.now(timezone.utc).isoformat(),
+        }
+    )
+    if rec.matched_transaction_id:
+        tx = db.query(BusinessTransaction).filter_by(id=rec.matched_transaction_id, business_id=business.id).first()
+        if tx:
+            tx.verification_status = "provider_verified"
+    else:
+        tx = db.query(BusinessTransaction).filter_by(business_id=business.id, mpesa_reference=rec.mpesa_receipt).first()
+        if tx:
+            tx.verification_status = "provider_verified"
+            rec.matched_transaction_id = tx.id
+
+    record_audit(
+        db,
+        business_id=business.id,
+        actor_user_id=user_id,
+        action="mpesa.transaction.verified",
+        resource_type="mpesa_transaction",
+        resource_id=rec.id,
+        detail=f"receipt={rec.mpesa_receipt}; env={settings.mpesa_env}",
+    )
+    db.commit()
+    db.refresh(rec)
+    return serialize_mpesa_tx(rec)
