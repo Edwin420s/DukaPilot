@@ -232,3 +232,63 @@ def test_offline_sync_csv_import_mpesa_webhook_and_critical_12_step_acceptance(c
     assert adm_ov.json()["summary"]["total_organizations"] >= 2
 
 
+def test_live_demo_snapshot_mpesa_adapter_plans_and_demo_reset(client):
+    """Proves public landing metrics & pricing plans are 100% live DB/API-driven, M-Pesa adapter upgrades status, and demo reset restores balanced state."""
+    # 1. Public plans endpoint returns all 4 plans
+    plans_res = client.get("/api/v1/plans")
+    assert plans_res.status_code == 200
+    plans = plans_res.json()["plans"]
+    assert [p["code"] for p in plans] == ["free", "starter", "growth", "business"]
+
+    # 2. Public demo snapshot computes live numbers from DB (healthy positive operating profit & clear withdrawals)
+    snap1 = client.get("/api/v1/public/demo-snapshot")
+    assert snap1.status_code == 200
+    s1 = snap1.json()
+    assert s1["currency"] == "KES"
+    assert s1["safe_to_spend_on_stock_minor"] > 0
+    assert s1["net_operating_result_minor"] > 0
+    assert s1["personal_withdrawals_minor"] == 600000
+    assert s1["overdue_receivables_minor"] > 0
+    baseline_today = s1["today_received_minor"]
+
+    # 3. Record a real sale in the demo shop and verify public demo-snapshot reflects it immediately!
+    demo = client.post("/api/v1/auth/demo-login")
+    assert demo.status_code == 200
+    demo_headers = {"Authorization": f"Bearer {demo.json()['access_token']}"}
+    demo_bid = client.get("/api/v1/businesses", headers=demo_headers).json()[0]["id"]
+
+    add_sale = client.post(
+        f"/api/v1/businesses/{demo_bid}/transactions",
+        headers=demo_headers,
+        json={"tx_type": "cash_sale", "amount_minor": 150000, "payment_method": "cash", "description": "Live demo walk-in sale"},
+    )
+    assert add_sale.status_code == 201
+
+    snap2 = client.get("/api/v1/public/demo-snapshot").json()
+    assert snap2["today_received_minor"] == baseline_today + 150000
+
+    # 4. Verify an unverified M-Pesa transaction via adapter -> upgrades to provider_verified
+    mpesa_rows = client.get(f"/api/v1/businesses/{demo_bid}/mpesa/transactions", headers=demo_headers).json()
+    unverified = [m for m in mpesa_rows if m["verification_status"] != "provider_verified"]
+    assert len(unverified) >= 1
+    ver = client.post(
+        f"/api/v1/businesses/{demo_bid}/mpesa/transactions/{unverified[0]['id']}/verify",
+        headers=demo_headers,
+    )
+    assert ver.status_code == 200
+    assert ver.json()["verification_status"] == "provider_verified"
+
+    # 5. Non-demo regular user CANNOT reset demo shop
+    _, reg_headers = register_and_login(client, "regular.owner@dukapilot.co.ke")
+    forbidden = client.post("/api/v1/auth/demo-reset", headers=reg_headers)
+    assert forbidden.status_code == 403
+
+    # 6. Demo owner resets demo shop -> returns to exact baseline AND balanced Balance Sheet
+    rst = client.post("/api/v1/auth/demo-reset", headers=demo_headers)
+    assert rst.status_code == 200
+    new_bid = rst.json()["business_id"]
+    snap3 = client.get("/api/v1/public/demo-snapshot").json()
+    assert snap3["today_received_minor"] == baseline_today
+
+    bs = client.get(f"/api/v1/businesses/{new_bid}/reports/live/balance_sheet", headers=demo_headers).json()
+    assert bs["summary"]["is_balanced"] is True
