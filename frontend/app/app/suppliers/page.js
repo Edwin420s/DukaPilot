@@ -296,3 +296,117 @@ export default function SuppliersPage() {
       )}
 
       {/* Add Supplier Modal */}
+      <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add Supplier">
+        <form onSubmit={handleAddSupplier} className="space-y-4">
+          <div>
+            <label className="label-text">Supplier / Wholesaler Name</label>
+            <input required type="text" value={sForm.name} onChange={(e) => setSForm({ ...sForm, name: e.target.value })} placeholder="e.g. Eastleigh Wholesale Depot" className="input-field" />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label-text">Phone Number</label>
+              <input type="text" value={sForm.phone} onChange={(e) => setSForm({ ...sForm, phone: e.target.value })} placeholder="+254 7..." className="input-field" />
+            </div>
+            <div>
+              <label className="label-text">Category</label>
+              <input type="text" value={sForm.category} onChange={(e) => setSForm({ ...sForm, category: e.target.value })} className="input-field" />
+            </div>
+          </div>
+          <div>
+            <label className="label-text">Notes</label>
+            <input type="text" value={sForm.notes} onChange={(e) => setSForm({ ...sForm, notes: e.target.value })} placeholder="Delivery days, credit terms..." className="input-field" />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setAddOpen(false)} className="btn-secondary">Cancel</button>
+            <button type="submit" className="btn-primary">Save Supplier</button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Pay Supplier Modal */}
+      <Modal
+        open={!!payTarget}
+        onClose={() => setPayTarget(null)}
+        title={payTarget ? `Pay Supplier — ${payTarget.name}` : "Pay Supplier"}
+        subtitle={payTarget ? `Current balance owed: ${formatMoney(payTarget.outstanding_payable_minor, curr)}` : ""}
+      >
+        <form onSubmit={handlePaySupplier} className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label-text">Amount Paid ({curr})</label>
+              <input required type="number" step="0.01" min="1" value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} className="input-field text-lg font-bold tabular-nums" />
+            </div>
+            <div>
+              <label className="label-text">Payment Method</label>
+              <select value={payForm.payment_method} onChange={(e) => setPayForm({ ...payForm, payment_method: e.target.value })} className="input-field">
+                <option value="mpesa">M-Pesa</option>
+                <option value="cash">Cash</option>
+                <option value="bank">Bank Transfer</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label className="label-text">Pay From Account</label>
+            <select value={payForm.account_id} onChange={(e) => setPayForm({ ...payForm, account_id: e.target.value })} className="input-field">
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>{a.name} ({formatMoney(a.balance_minor, curr)})</option>
+              ))}
+            </select>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setPayTarget(null)} className="btn-secondary">Cancel</button>
+            <button type="submit" className="btn-primary">Confirm Payment</button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Supplier Statement Modal */}
+      <Modal
+        open={!!statement}
+        onClose={() => setStatement(null)}
+        title={statement ? `Supplier Statement — ${statement.supplier.name}` : "Statement"}
+        maxWidth="max-w-2xl"
+      >
+        {statement && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-3 gap-3 rounded-2xl bg-paper p-4 text-center">
+              <div>
+                <div className="text-[11px] text-stone-500">Total Billed</div>
+                <div className="mt-0.5 text-sm font-bold tabular-nums">{formatMoney(statement.supplier.total_billed_minor, curr)}</div>
+              </div>
+              <div>
+                <div className="text-[11px] text-stone-500">Total Paid</div>
+                <div className="mt-0.5 text-sm font-bold text-emerald-700 tabular-nums">{formatMoney(statement.supplier.total_paid_minor, curr)}</div>
+              </div>
+              <div>
+                <div className="text-[11px] text-stone-500">Remaining</div>
+                <div className="mt-0.5 text-sm font-extrabold text-ink tabular-nums">{formatMoney(statement.supplier.outstanding_payable_minor, curr)}</div>
+              </div>
+            </div>
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-stone-200 uppercase text-stone-500">
+                <tr>
+                  <th className="pb-2">Date</th>
+                  <th className="pb-2">Ref / Details</th>
+                  <th className="pb-2 text-right">Billed</th>
+                  <th className="pb-2 text-right">Paid</th>
+                  <th className="pb-2 text-right">Balance</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {statement.statement_lines.map((ln, idx) => (
+                  <tr key={idx}>
+                    <td className="py-2">{ln.date}</td>
+                    <td className="py-2 font-medium text-ink">{ln.reference} — {ln.description}</td>
+                    <td className="py-2 text-right tabular-nums">{ln.billed_minor ? formatMoney(ln.billed_minor, curr) : "-"}</td>
+                    <td className="py-2 text-right text-emerald-700 tabular-nums">{ln.paid_minor ? formatMoney(ln.paid_minor, curr) : "-"}</td>
+                    <td className="py-2 text-right font-bold tabular-nums">{formatMoney(ln.running_balance_minor, curr)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Modal>
+
+      {/* Record Supplier Invoice Modal */}
