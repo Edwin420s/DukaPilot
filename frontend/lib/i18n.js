@@ -88,3 +88,93 @@ export const TRANSLATIONS = {
       transactions: "Miamala Yote",
       customers: "Wateja na Madeni",
       suppliers: "Wasambazaji na Manunuzi",
+      inventory: "Bidhaa na Stoo",
+      expenses: "Matumizi na Binafsi",
+      analytics: "Takwimu za Biashara",
+      assistant: "Mshauri wa Biashara",
+      reports: "Ripoti na Kuingiza CSV",
+      notifications: "Arifa",
+      team: "Timu na Ruhusa",
+      billing: "Mpango na Malipo",
+      settings: "Mipangilio na Usalama",
+      admin: "Usimamizi Mkuu",
+    },
+    actions: {
+      record: "Rekodi",
+      recordSale: "Rekodi Mauzo",
+      recordExpense: "Rekodi Matumizi",
+      recordStock: "Nunua Mzigo",
+      recordRepayment: "Mteja Amelipa",
+      recordWithdrawal: "Matumizi Binafsi",
+      recordContribution: "Weka Mtaji",
+      recordTransfer: "Hamisha Pesa",
+      syncNow: "Sawazisha Sasa",
+      signOut: "Toka",
+      save: "Hifadhi",
+      cancel: "Ghairi",
+      exportPdf: "Pakua PDF",
+      exportExcel: "Pakua Excel",
+      exportCsv: "Pakua CSV",
+    },
+    status: {
+      online: "Mtandaoni",
+      offline: "Bila Mtandao",
+      pendingSync: "Inasubiri Kusawazishwa",
+      confirmed: "Imethibitishwa",
+      draft: "Rasimu",
+      conflict: "Inahitaji Marekebisho",
+      rejected: "Imekataliwa",
+      reversed: "Imebatilishwa",
+      overdue: "Imechelewa",
+      lowStock: "Mzigo Mdogo",
+      slowMoving: "Haiuziki Haraka",
+      healthy: "Hali Nzuri",
+      providerVerified: "Imethibitishwa M-Pesa",
+      customerConfirmed: "Imethibitishwa na Mteja",
+      manuallyRecorded: "Imeingizwa kwa Mkono",
+    },
+    dashboard: {
+      greeting: "Hali ya Kifedha ya Duka Lako",
+      safeToSpend: "Salama Kutumia Kununua Mzigo",
+      safeToSpendSub: "Baada ya kutenga malipo ya wasambazaji na akiba ya dharura",
+      todayReceived: "Pesa Zilizopokelewa Leo",
+      todaySpent: "Pesa Zilizotumika Leo",
+      customerCredit: "Wateja Wanakudai",
+      supplierBills: "Unadaiwa na Wasambazaji",
+      personalWithdrawals: "Pesa za Matumizi Binafsi",
+      netProfit: "Faida Halisi ya Duka",
+      cashAvailable: "Jumla ya Cash na M-Pesa",
+      recentActivity: "Shughuli za Hivi Karibuni",
+      priorityActions: "Hatua Muhimu za Kuchukua",
+      demoNotice: "Unatumia duka la mfano (Mama Amina's Minimart). Kila kipengele kinafanya kazi — au fungua duka lako wakati wowote.",
+    },
+    txTypes: {
+      cash_sale: "Mauzo ya Taslimu / M-Pesa",
+      credit_sale: "Mauzo kwa Mkopo",
+      customer_payment: "Malipo ya Deni la Mteja",
+      stock_purchase: "Ununuzi wa Mzigo",
+      supplier_payment: "Malipo ya Msambazaji",
+      expense: "Matumizi ya Duka",
+      owner_withdrawal: "Matumizi Binafsi / Nyumbani",
+      owner_contribution: "Mtaji wa Mmiliki",
+      account_transfer: "Uhamisho kati ya Akaunti",
+      other_income: "Mapato Mengine",
+    },
+  },
+};
+
+export function getTranslation(lang, path) {
+  const dict = TRANSLATIONS[lang] || TRANSLATIONS.en;
+  const parts = path.split(".");
+  let cur = dict;
+  for (const p of parts) {
+    if (cur && Object.prototype.hasOwnProperty.call(cur, p)) {
+      cur = cur[p];
+    } else {
+      let fb = TRANSLATIONS.en;
+      for (const fp of parts) fb = fb?.[fp];
+      return fb || path;
+    }
+  }
+  return cur;
+}
