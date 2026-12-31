@@ -193,3 +193,107 @@ export default function CustomersPage() {
         </div>
       </div>
 
+      <div className="grid gap-4 sm:grid-cols-3">
+        <MetricCard title="Total Owed to You" value={formatMoney(totalOwed, curr)} subtitle={`${debtorsCount} customer(s) with open balance`} icon={HandCoins} />
+        <MetricCard
+          title="Overdue Credit"
+          value={formatMoney(totalOverdue, curr)}
+          subtitle="Not counted as cash available for restocking"
+          icon={AlertCircle}
+          tone={totalOverdue > 0 ? "danger" : "sage"}
+        />
+        <MetricCard title="Registered Customers" value={String(customers.length)} subtitle="With credit limits & full statements" icon={Users} />
+      </div>
+
+      {customers.length === 0 && !loading ? (
+        <EmptyState
+          icon={Users}
+          title="No credit customers added yet"
+          description="Add your regular credit customers to track what they owe, record partial repayments, and send friendly reminders."
+          actionLabel="Add First Customer"
+          onAction={() => setAddOpen(true)}
+        />
+      ) : (
+        <div className="card overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-stone-200 bg-paper text-xs uppercase text-stone-500">
+                <tr>
+                  <th className="px-5 py-3">Customer</th>
+                  <th className="px-5 py-3 text-right">Balance Owed</th>
+                  <th className="px-5 py-3 text-right">Overdue</th>
+                  <th className="px-5 py-3 text-right">Credit Limit</th>
+                  <th className="px-5 py-3">Next Due</th>
+                  <th className="px-5 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {customers.map((c) => (
+                  <tr key={c.id} className="hover:bg-stone-50/70">
+                    <td className="px-5 py-3.5">
+                      <div className="font-bold text-ink">{c.name}</div>
+                      <div className="text-xs text-stone-500">{c.phone || "No phone"} {c.notes ? `· ${c.notes}` : ""}</div>
+                    </td>
+                    <td className="px-5 py-3.5 text-right font-extrabold text-ink tabular-nums">
+                      {formatMoney(c.outstanding_balance_minor, curr)}
+                    </td>
+                    <td className="px-5 py-3.5 text-right tabular-nums">
+                      {c.overdue_balance_minor > 0 ? (
+                        <span className="font-bold text-red-700">{formatMoney(c.overdue_balance_minor, curr)}</span>
+                      ) : (
+                        <StatusBadge status="healthy" label="On Time" />
+                      )}
+                    </td>
+                    <td className="px-5 py-3.5 text-right text-xs text-stone-600 tabular-nums">
+                      {c.credit_limit_minor > 0 ? formatMoney(c.credit_limit_minor, curr) : "No cap"}
+                    </td>
+                    <td className="px-5 py-3.5 text-xs text-stone-600">{c.next_due_date || "Settled"}</td>
+                    <td className="px-5 py-3.5 text-right">
+                      <div className="inline-flex flex-wrap justify-end gap-1.5">
+                        {c.outstanding_balance_minor > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPayTarget(c);
+                              setPayForm((f) => ({ ...f, amount: String(c.outstanding_balance_minor / 100) }));
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg bg-forest-soft px-2.5 py-1.5 text-xs font-bold text-forest hover:bg-forest hover:text-white transition"
+                          >
+                            <Banknote className="h-3.5 w-3.5" /> Record Payment
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openEditCustomer(c)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-stone-200 px-2.5 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+                          title="Edit Customer Details"
+                        >
+                          <Pencil className="h-3.5 w-3.5" /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openStatement(c.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-stone-200 px-2.5 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+                        >
+                          <FileText className="h-3.5 w-3.5" /> Statement
+                        </button>
+                        {c.outstanding_balance_minor > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleSendReminder(c)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-stone-200 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-50"
+                            title="Send friendly payment reminder"
+                          >
+                            <BellRing className="h-3.5 w-3.5" /> Remind
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
