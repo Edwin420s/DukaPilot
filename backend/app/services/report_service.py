@@ -98,3 +98,102 @@ def generate_report_data(
             "summary": prof,
         }
 
+    if report_type == "cash_flow":
+        txs = (
+            db.query(BusinessTransaction)
+            .filter(
+                BusinessTransaction.business_id == business.id,
+                BusinessTransaction.status == "confirmed",
+                BusinessTransaction.tx_date >= p_start,
+                BusinessTransaction.tx_date <= p_end,
+            )
+            .all()
+        )
+        op_in = sum(t.amount_minor for t in txs if t.tx_type in ("cash_sale", "customer_payment", "other_income"))
+        op_out = sum(
+            t.amount_minor
+            for t in txs
+            if t.tx_type in ("expense", "supplier_payment")
+            or (t.tx_type == "stock_purchase" and t.payment_method != "credit")
+        )
+        net_operating = op_in - op_out
+        fin_in = sum(t.amount_minor for t in txs if t.tx_type == "owner_contribution")
+        fin_out = sum(t.amount_minor for t in txs if t.tx_type == "owner_withdrawal")
+        net_financing = fin_in - fin_out
+        net_change = net_operating + net_financing
+
+        rows = [
+            ["Operating Cash Inflows (Sales & Debt Collections)", _fmt(op_in, curr)],
+            ["Operating Cash Outflows (Stock, Suppliers & Expenses)", _fmt(-op_out, curr)],
+            ["Net Cash from Operating Activities", _fmt(net_operating, curr)],
+            ["Owner Contributions (Capital Added)", _fmt(fin_in, curr)],
+            ["Owner Personal Withdrawals (Drawings)", _fmt(-fin_out, curr)],
+            ["Net Cash from Financing / Owner Activity", _fmt(net_financing, curr)],
+            ["Net Change in Cash for Period", _fmt(net_change, curr)],
+        ]
+        return {
+            **base_meta,
+            "title": "Cash-Flow Statement",
+            "columns": ["Cash Flow Activity", "Amount"],
+            "rows": rows,
+            "summary": {
+                "operating_inflows_minor": op_in,
+                "operating_outflows_minor": op_out,
+                "net_operating_minor": net_operating,
+                "owner_contributions_minor": fin_in,
+                "owner_withdrawals_minor": fin_out,
+                "net_financing_minor": net_financing,
+                "net_cash_change_minor": net_change,
+            },
+        }
+
+    if report_type == "balance_sheet":
+        cum = compute_account_balances(db, business.id, end_date=p_end)
+        assets = [a for a in cum if a["category"] == "asset" and a["balance_minor"] != 0]
+        liabilities = [a for a in cum if a["category"] == "liability" and a["balance_minor"] != 0]
+        capital_accts = [a for a in cum if a["category"] == "equity" and a["account_type"] != "drawings" and a["balance_minor"] != 0]
+        drawings_accts = [a for a in cum if a["account_type"] == "drawings" and a["balance_minor"] != 0]
+
+        rev_total = sum(a["balance_minor"] for a in cum if a["category"] == "revenue")
+        exp_total = sum(a["balance_minor"] for a in cum if a["category"] == "expense")
+        retained_earnings = rev_total - exp_total
+
+        total_assets = sum(a["balance_minor"] for a in assets)
+        total_liabilities = sum(a["balance_minor"] for a in liabilities)
+        total_capital = sum(a["balance_minor"] for a in capital_accts)
+        total_drawings = sum(a["balance_minor"] for a in drawings_accts)
+        total_equity = total_capital - total_drawings + retained_earnings
+        total_l_plus_e = total_liabilities + total_equity
+
+        rows = [["ASSETS", ""]]
+        for a in assets:
+            rows.append([f"  {a['code']} {a['name']}", _fmt(a["balance_minor"], curr)])
+        rows.append(["Total Assets", _fmt(total_assets, curr)])
+        rows.append(["LIABILITIES", ""])
+        for a in liabilities:
+            rows.append([f"  {a['code']} {a['name']}", _fmt(a["balance_minor"], curr)])
+        rows.append(["Total Liabilities", _fmt(total_liabilities, curr)])
+        rows.append(["OWNER EQUITY", ""])
+        for a in capital_accts:
+            rows.append([f"  {a['code']} {a['name']}", _fmt(a["balance_minor"], curr)])
+        if total_drawings:
+            rows.append(["  Less: Personal Withdrawals (Drawings)", _fmt(-total_drawings, curr)])
+        rows.append(["  Retained Earnings (Net Profit to Date)", _fmt(retained_earnings, curr)])
+        rows.append(["Total Equity", _fmt(total_equity, curr)])
+        rows.append(["Total Liabilities + Equity", _fmt(total_l_plus_e, curr)])
+
+        return {
+            **base_meta,
+            "title": f"Balance Sheet (As of {p_end.isoformat()})",
+            "columns": ["Account", "Balance"],
+            "rows": rows,
+            "summary": {
+                "total_assets_minor": total_assets,
+                "total_liabilities_minor": total_liabilities,
+                "total_equity_minor": total_equity,
+                "retained_earnings_minor": retained_earnings,
+                "total_liabilities_and_equity_minor": total_l_plus_e,
+                "is_balanced": total_assets == total_l_plus_e,
+            },
+        }
+
