@@ -32,7 +32,7 @@ docker compose up --build -d
 ## 3. Safe Rollback Procedure
 1. Capture a fresh pre-rollback database snapshot (`./infrastructure/backup/backup.sh`).
 2. Roll back API and frontend container images to the previous release tag.
-3. For reversible incremental migrations (such as `0003_billing_mpesa_outbox_hardening`), downgrade only the target step:
+3. For reversible incremental migrations (such as `0003_payment_hardening`), downgrade only the target step:
    ```bash
    cd backend && DATABASE_URL="$MIGRATION_DATABASE_URL" alembic downgrade -1
    ```

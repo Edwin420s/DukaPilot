@@ -3,7 +3,7 @@
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0003_billing_mpesa_outbox_hardening"
+revision = "0003_payment_hardening"
 down_revision = "0002_postgres_rls"
 branch_labels = None
 depends_on = None
