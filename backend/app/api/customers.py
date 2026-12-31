@@ -90,3 +90,130 @@ def customer_statement(
 
 
 @router.post("/businesses/{business_id}/credit-sales", status_code=201)
+def create_credit_sale(
+    business_id: str,
+    payload: CreditSaleIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    membership = require_permission(db, user, business_id, "transactions.create")
+    biz = db.get(Business, business_id)
+    tx = record_business_transaction(
+        db,
+        business=biz,
+        user_id=user.id,
+        user_role=membership.role,
+        payload=SimpleNamespace(
+            tx_type="credit_sale",
+            amount_minor=payload.amount_minor,
+            tx_date=payload.tx_date,
+            payment_method="credit",
+            account_id=None,
+            counter_account_id=None,
+            expense_category_id=None,
+            customer_id=payload.customer_id,
+            credit_sale_id=None,
+            supplier_id=None,
+            supplier_invoice_id=None,
+            product_id=payload.product_id,
+            quantity=payload.quantity,
+            unit_cost_minor=None,
+            due_date=payload.due_date,
+            invoice_number=None,
+            mpesa_reference=None,
+            verification_status="confirmed",
+            description=payload.description,
+            reference=payload.reference,
+            source="web",
+            client_operation_id=None,
+        ),
+        commit=True,
+    )
+    return serialize_transaction(db, tx)
+
+
+@router.patch("/businesses/{business_id}/credit-sales/{credit_sale_id}/dispute")
+def dispute_credit_sale(
+    business_id: str,
+    credit_sale_id: str,
+    payload: CreditDisputeIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    require_permission(db, user, business_id, "customers.manage")
+    return update_credit_dispute(
+        db,
+        business_id=business_id,
+        user_id=user.id,
+        credit_sale_id=credit_sale_id,
+        dispute_note=payload.dispute_note,
+        status=payload.status,
+    )
+
+
+@router.post("/businesses/{business_id}/customer-payments", status_code=201)
+def create_customer_payment(
+    business_id: str,
+    payload: CustomerPaymentIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    membership = require_permission(db, user, business_id, "transactions.create")
+    biz = db.get(Business, business_id)
+    tx = record_business_transaction(
+        db,
+        business=biz,
+        user_id=user.id,
+        user_role=membership.role,
+        payload=SimpleNamespace(
+            tx_type="customer_payment",
+            amount_minor=payload.amount_minor,
+            tx_date=payload.payment_date,
+            payment_method=payload.payment_method,
+            account_id=payload.account_id,
+            counter_account_id=None,
+            expense_category_id=None,
+            customer_id=payload.customer_id,
+            credit_sale_id=payload.credit_sale_id,
+            supplier_id=None,
+            supplier_invoice_id=None,
+            product_id=None,
+            quantity=None,
+            unit_cost_minor=None,
+            due_date=None,
+            invoice_number=None,
+            mpesa_reference=payload.mpesa_reference,
+            verification_status=None,
+            description=payload.notes,
+            reference=None,
+            source="web",
+            client_operation_id=None,
+        ),
+        commit=True,
+    )
+    return serialize_transaction(db, tx)
+
+
+@router.post("/businesses/{business_id}/customers/{customer_id}/remind")
+def remind_customer(
+    business_id: str,
+    customer_id: str,
+    payload: ReminderIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    require_permission(db, user, business_id, "customers.manage")
+    biz = db.get(Business, business_id)
+    c = db.query(Customer).filter_by(id=customer_id, business_id=business_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Customer not found.")
+    summary = compute_customer_summary(db, business_id, c)
+    return send_customer_debt_reminder(
+        db,
+        business=biz,
+        user_id=user.id,
+        customer=c,
+        outstanding_minor=summary["outstanding_balance_minor"],
+        channel=payload.channel,
+        custom_message=payload.custom_message,
+    )
