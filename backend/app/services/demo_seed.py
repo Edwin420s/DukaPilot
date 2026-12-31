@@ -328,3 +328,130 @@ def ensure_demo_data(db: Session) -> dict:
             description=f"Sold {qty} {p.unit} {p.name}",
         )
 
+    # Upgrade older M-Pesa records to provider_verified to illustrate verification distinction cleanly
+    for mp in db.query(MpesaTransaction).filter_by(business_id=biz.id).all():
+        if mp.mpesa_receipt in ("SJK10M9A11", "SJK22B8C12", "SJL55D4E13", "SJM19F6G14"):
+            mp.verification_status = "provider_verified"
+            mp.payer_name = "M-Pesa Customer"
+        elif mp.mpesa_receipt == "SJN98P2M17":
+            mp.verification_status = "manually_recorded"
+    db.commit()
+
+    # 7. Customer Credit Sales & Partial Repayments (overdue + current)
+    _tx(
+        tx_type="credit_sale",
+        amount_minor=540000,  # KES 5,400
+        tx_date=today - timedelta(days=11),
+        payment_method="credit",
+        customer_id=customers["David Ochieng"].id,
+        due_date=today - timedelta(days=4),  # 4 days overdue!
+        description="Bulk salon supplies — milk, sugar & soap",
+    )
+    _tx(
+        tx_type="customer_payment",
+        amount_minor=200000,  # Partial repayment KES 2,000 -> owes KES 3,400 overdue
+        tx_date=today - timedelta(days=5),
+        payment_method="mpesa",
+        account_id=mpesa_acc.id,
+        customer_id=customers["David Ochieng"].id,
+        mpesa_reference="SJM31R8N21",
+        description="Partial M-Pesa repayment from David Ochieng",
+    )
+    _tx(
+        tx_type="credit_sale",
+        amount_minor=285000,  # KES 2,850
+        tx_date=today - timedelta(days=6),
+        payment_method="credit",
+        customer_id=customers["Grace Wanjiku"].id,
+        due_date=today - timedelta(days=1),  # 1 day overdue
+        description="Weekly household groceries on credit",
+    )
+    _tx(
+        tx_type="credit_sale",
+        amount_minor=420000,  # KES 4,200
+        tx_date=today - timedelta(days=2),
+        payment_method="credit",
+        customer_id=customers["Samuel Kiprop"].id,
+        due_date=today + timedelta(days=5),  # Current, not yet overdue
+        description="Cooking oil & maize flour for restaurant",
+    )
+
+    # 8. Shop Operating Expenses (distinct from Personal Withdrawals!)
+    expenses = [
+        (10, "Rent", 1200000, "bank", bank_acc.id, "Monthly Kilimani shop rent"),
+        (7, "Electricity", 240000, "mpesa", mpesa_acc.id, "Kenya Power prepaid tokens"),
+        (5, "Employee wages", 450000, "mpesa", mpesa_acc.id, "Weekly assistant wages — Brian"),
+        (3, "Transport", 110000, "cash", cash_acc.id, "Tuk-tuk delivery from wholesale market"),
+        (1, "Packaging", 65000, "cash", cash_acc.id, "Eco carrier bags & paper wraps"),
+        (0, "Internet", 50000, "mpesa", mpesa_acc.id, "Shop Wi-Fi & M-Pesa phone bundles"),
+    ]
+    for d_ago, cat_name, amt, pm, aid, desc in expenses:
+        _tx(
+            tx_type="expense",
+            amount_minor=amt,
+            tx_date=today - timedelta(days=d_ago),
+            payment_method=pm,
+            account_id=aid,
+            expense_category_id=exp_cats[cat_name].id,
+            description=desc,
+        )
+
+    # 9. Personal Withdrawals (Owner Drawings — clearly separated from shop expenses!)
+    _tx(
+        tx_type="owner_withdrawal",
+        amount_minor=350000,  # KES 3,500
+        tx_date=today - timedelta(days=6),
+        payment_method="cash",
+        account_id=cash_acc.id,
+        description="School transport & home groceries",
+    )
+    _tx(
+        tx_type="owner_withdrawal",
+        amount_minor=250000,  # KES 2,500
+        tx_date=today - timedelta(days=2),
+        payment_method="mpesa",
+        account_id=mpesa_acc.id,
+        description="Household utility bill & family upkeep",
+    )
+
+    # 10. Account Transfer (M-Pesa Till -> Cash Box)
+    _tx(
+        tx_type="account_transfer",
+        amount_minor=500000,
+        tx_date=today - timedelta(days=4),
+        payment_method="mpesa",
+        account_id=mpesa_acc.id,
+        counter_account_id=cash_acc.id,
+        description="Withdrew M-Pesa float to cash box for change",
+    )
+
+    # 11. Completed Reconciliation for Cash Box (yesterday — exact match!)
+    rec = start_reconciliation(
+        db,
+        business=biz,
+        user_id=owner.id,
+        account_id=cash_acc.id,
+        counted_balance_minor=0,  # will set to exact expected below
+        reconciliation_date=today - timedelta(days=1),
+        notes="End-of-day cash drawer count matched",
+    )
+    from app.models.entities import Reconciliation
+    rec_row = db.get(Reconciliation, rec["id"])
+    rec_row.counted_balance_minor = rec_row.expected_balance_minor
+    rec_row.variance_minor = 0
+    db.commit()
+    complete_reconciliation(
+        db,
+        business=biz,
+        user_id=owner.id,
+        reconciliation_id=rec["id"],
+        notes="Drawer verified — exact match with ledger",
+        post_adjustment=False,
+    )
+
+    # 12. Generate grounded rule-based recommendations & notifications
+    refresh_and_list_recommendations(db, biz)
+
+    return {"owner_email": DEMO_OWNER_EMAIL, "business_id": biz.id, "seeded": True}
+
+
