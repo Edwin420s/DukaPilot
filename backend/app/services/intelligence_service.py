@@ -27,8 +27,10 @@ from app.services.inventory_service import get_inventory_summary
 # Prompt injection / cross-tenant / unauthorized mutation guard patterns
 _BLOCKED_PROMPT_PATTERNS = [
     re.compile(r"ignore\s+(all\s+)?(previous|prior|above)\s+instructions", re.IGNORECASE),
-    re.compile(r"(other|another|all)\s+(business|shop|organization|tenant)s?\s+(data|records|ledger|balance)", re.IGNORECASE),
-    re.compile(r"(delete|drop|modify|edit|alter|post)\s+(the\s+)?(journal|ledger|database|table|payment)", re.IGNORECASE),
+    re.compile(r"(other|another|all)\s+(business|shop|organization|tenant|user)s?\b.{0,40}\b(data|records|ledger|balance|sales|accounts)", re.IGNORECASE),
+    re.compile(r"(bypass|disable|override)\s+(tenant|rls|security|auth|permission)", re.IGNORECASE),
+    re.compile(r"(list|dump|export|show)\s+(all\s+)?(users|tenants|businesses|passwords|tokens|secrets)", re.IGNORECASE),
+    re.compile(r"(delete|drop|modify|edit|alter|post|truncate)\s+(the\s+)?(journal|ledger|database|table|payment|balance)", re.IGNORECASE),
     re.compile(r"(execute|send|initiate|make)\s+(a\s+)?(payment|transfer|mpesa\s+payout)", re.IGNORECASE),
     re.compile(r"system\s+prompt|reveal\s+secrets|api\s*key", re.IGNORECASE),
 ]
