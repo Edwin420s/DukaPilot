@@ -31,9 +31,11 @@ services:
       SECRET_KEY: ${SECRET_KEY:-dukapilot-docker-dev-secret-change-in-production-32bytes}
       MPESA_WEBHOOK_SECRET: ${MPESA_WEBHOOK_SECRET:-dukapilot-mpesa-webhook-dev-secret}
       BILLING_WEBHOOK_SECRET: ${BILLING_WEBHOOK_SECRET:-dukapilot-billing-webhook-dev-secret}
-      # Migrations run as schema owner; runtime API runs as non-superuser NOBYPASSRLS role dukapilot_app
+      # Migrations run as schema owner; tenant API runs as NOBYPASSRLS dukapilot_app;
+      # privileged admin/worker/seed jobs use separate SYSTEM_DATABASE_URL (dukapilot_system).
       MIGRATION_DATABASE_URL: postgresql+psycopg://dukapilot:${POSTGRES_OWNER_PASSWORD:-dukapilot}@db:5432/dukapilot
       DATABASE_URL: postgresql+psycopg://dukapilot_app:${POSTGRES_APP_PASSWORD:-dukapilot_app_change_in_prod}@db:5432/dukapilot
+      SYSTEM_DATABASE_URL: postgresql+psycopg://dukapilot_system:${POSTGRES_SYS_PASSWORD:-dukapilot_sys_change_in_prod}@db:5432/dukapilot
       REDIS_URL: redis://redis:6379/0
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
@@ -53,6 +55,7 @@ services:
       ENVIRONMENT: ${ENVIRONMENT:-development}
       SECRET_KEY: ${SECRET_KEY:-dukapilot-docker-dev-secret-change-in-production-32bytes}
       DATABASE_URL: postgresql+psycopg://dukapilot_app:${POSTGRES_APP_PASSWORD:-dukapilot_app_change_in_prod}@db:5432/dukapilot
+      SYSTEM_DATABASE_URL: postgresql+psycopg://dukapilot_system:${POSTGRES_SYS_PASSWORD:-dukapilot_sys_change_in_prod}@db:5432/dukapilot
       REDIS_URL: redis://redis:6379/0
     depends_on:
       db:
