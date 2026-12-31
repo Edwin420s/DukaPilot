@@ -296,3 +296,122 @@ export default function DashboardPage() {
             </div>
           </div>
 
+          {/* 4 Key Financial Cards */}
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <MetricCard
+              title={t("dashboard.cashAvailable")}
+              value={formatMoney(fin.closing_cash_minor, curr)}
+              subtitle={`Opened period at ${formatMoney(fin.opening_cash_minor, curr)}`}
+              icon={Wallet}
+            />
+            <MetricCard
+              title={t("dashboard.netProfit")}
+              value={formatMoney(perf.net_operating_result_minor, curr)}
+              subtitle={`Sales ${formatMoney(perf.total_revenue_minor, curr)} · Margin ${perf.net_margin_pct}%`}
+              icon={Banknote}
+              tone={perf.net_operating_result_minor >= 0 ? "sage" : "danger"}
+            />
+            <MetricCard
+              title={t("dashboard.customerCredit")}
+              value={formatMoney(fin.outstanding_receivables_minor, curr)}
+              subtitle={
+                fin.overdue_receivables_minor > 0
+                  ? `${formatMoney(fin.overdue_receivables_minor, curr)} overdue — not yet cash`
+                  : "All customer balances within due dates"
+              }
+              icon={HandCoins}
+              tone={fin.overdue_receivables_minor > 0 ? "danger" : "default"}
+            />
+            <MetricCard
+              title={t("dashboard.supplierBills")}
+              value={formatMoney(fin.outstanding_payables_minor, curr)}
+              subtitle={`${formatMoney(fin.immediate_obligations_minor, curr)} due within ${wc.policy.payable_window_days} days`}
+              icon={Truck}
+              tone={fin.immediate_obligations_minor > 0 ? "warm" : "default"}
+            />
+          </div>
+
+          {/* Payment Accounts + Profit vs Personal Separation */}
+          <div className="grid gap-5 lg:grid-cols-12">
+            <div className="card p-5 lg:col-span-6">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold text-ink">Where Your Money Sits Right Now</h2>
+                <Link href="/app/money" className="text-xs font-bold text-forest hover:underline">
+                  Count &amp; Reconcile &rarr;
+                </Link>
+              </div>
+              <div className="mt-4 space-y-2.5">
+                {fin.payment_accounts.map((acc) => (
+                  <div
+                    key={acc.account_id}
+                    className="flex items-center justify-between rounded-xl border border-stone-200/80 bg-paper px-4 py-3"
+                  >
+                    <div>
+                      <div className="text-sm font-bold text-ink">{acc.name}</div>
+                      <div className="text-[11px] text-stone-500">
+                        {acc.account_ref || acc.provider_name || acc.account_type.replace("_", " ")}
+                        {acc.last_reconciled_date
+                          ? ` · Checked ${acc.last_reconciled_date}`
+                          : " · Not checked recently"}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-base font-extrabold text-ink tabular-nums">
+                        {formatMoney(acc.balance_minor, curr)}
+                      </div>
+                      {acc.is_reconciled_recently ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                          <CheckCircle2 className="h-3 w-3" /> Checked
+                        </span>
+                      ) : (
+                        <span className="text-[11px] font-medium text-amber-700">Check due</span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="card p-5 lg:col-span-6">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold text-ink">Shop Performance vs. Personal Drawings</h2>
+                <Link href="/app/expenses" className="text-xs font-bold text-forest hover:underline">
+                  View Breakdown &rarr;
+                </Link>
+              </div>
+              <div className="mt-4 space-y-2.5 text-sm">
+                <div className="flex justify-between py-1">
+                  <span className="text-stone-600">Total Sales &amp; Income</span>
+                  <span className="font-bold text-ink tabular-nums">{formatMoney(perf.total_revenue_minor, curr)}</span>
+                </div>
+                <div className="flex justify-between py-1">
+                  <span className="text-stone-600">Cost of Stock Sold (COGS)</span>
+                  <span className="font-semibold text-stone-700 tabular-nums">&minus; {formatMoney(perf.cogs_minor, curr)}</span>
+                </div>
+                <div className="flex justify-between border-t border-stone-100 py-1.5">
+                  <span className="font-semibold text-ink">Gross Profit ({perf.gross_margin_pct}%)</span>
+                  <span className="font-bold text-ink tabular-nums">{formatMoney(perf.gross_profit_minor, curr)}</span>
+                </div>
+                <div className="flex justify-between py-1">
+                  <span className="text-stone-600">Shop Operating Expenses</span>
+                  <span className="font-semibold text-stone-700 tabular-nums">&minus; {formatMoney(perf.operating_expenses_minor, curr)}</span>
+                </div>
+                <div className="flex justify-between rounded-xl bg-forest-soft px-3.5 py-2.5">
+                  <span className="font-bold text-forest">Net Shop Operating Profit</span>
+                  <span className="text-base font-extrabold text-forest tabular-nums">
+                    {formatMoney(perf.net_operating_result_minor, curr)}
+                  </span>
+                </div>
+                <div className="flex justify-between rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5">
+                  <div>
+                    <div className="font-bold text-amber-950">Personal Withdrawals (Separate)</div>
+                    <div className="text-[11px] text-amber-800">Not deducted from shop operating profit</div>
+                  </div>
+                  <span className="text-base font-extrabold text-amber-900 tabular-nums">
+                    {formatMoney(perf.personal_withdrawals_minor, curr)}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
