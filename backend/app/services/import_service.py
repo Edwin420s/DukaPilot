@@ -127,3 +127,49 @@ def preview_csv_import(import_type: str, csv_content: str) -> dict:
     }
 
 
+def commit_csv_import(
+    db: Session,
+    *,
+    business: Business,
+    user_id: str,
+    user_role: str,
+    import_type: str,
+    csv_content: str,
+    default_account_id: str | None = None,
+) -> dict:
+    preview = preview_csv_import(import_type, csv_content)
+    if preview["valid_count"] == 0:
+        raise HTTPException(
+            status_code=422,
+            detail="No valid rows found to import. Please fix the highlighted CSV errors first.",
+        )
+
+    # Re-parse all valid rows (preview truncates display at 25, commit handles all)
+    reader = csv.DictReader(io.StringIO(csv_content.strip()))
+    imported = 0
+    skipped = 0
+    errors = []
+
+    for idx, raw_row in enumerate(reader, start=2):
+        row = {(k or "").strip().lower(): (v or "").strip() for k, v in raw_row.items()}
+        if not any(row.values()):
+            continue
+        try:
+            if import_type == "products":
+                name = row.get("name", "")
+                if len(name) < 2:
+                    raise ValueError("Missing product name")
+                payload = SimpleNamespace(
+                    name=name,
+                    sku=row.get("sku", ""),
+                    barcode=row.get("barcode", ""),
+                    category=row.get("category") or "General",
+                    unit=row.get("unit") or "pcs",
+                    purchase_cost_minor=_parse_minor(row.get("purchase_cost", "0")),
+                    selling_price_minor=_parse_minor(row.get("selling_price", "0")),
+                    quantity_on_hand=int(row.get("quantity") or 0),
+                    low_stock_threshold=int(row.get("low_stock_threshold") or 5),
+                )
+                create_product(db, business=business, user_id=user_id, payload=payload)
+                imported += 1
+
