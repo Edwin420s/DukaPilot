@@ -371,3 +371,105 @@ export default function InventoryPage() {
       </Modal>
 
       {/* Stock Movement Modal */}
+      <Modal
+        open={!!mvTarget}
+        onClose={() => setMvTarget(null)}
+        title={mvTarget ? `Update Stock — ${mvTarget.name}` : "Update Stock"}
+        subtitle={mvTarget ? `Current stock: ${mvTarget.quantity_on_hand} ${mvTarget.unit}` : ""}
+      >
+        <form onSubmit={handleRecordMovement} className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label-text">Movement Type</label>
+              <select value={mvForm.movement_type} onChange={(e) => setMvForm({ ...mvForm, movement_type: e.target.value })} className="input-field">
+                <option value="purchase">Stock Purchase (Restock)</option>
+                <option value="damaged">Damaged / Spoiled Goods</option>
+                <option value="return_in">Customer Return (+ Stock)</option>
+                <option value="return_out">Returned to Supplier (- Stock)</option>
+                <option value="adjustment">Stock Count Adjustment (+/-)</option>
+              </select>
+            </div>
+            <div>
+              <label className="label-text">Quantity</label>
+              <input required type="number" value={mvForm.quantity} onChange={(e) => setMvForm({ ...mvForm, quantity: e.target.value })} className="input-field tabular-nums" />
+            </div>
+          </div>
+          {mvForm.movement_type === "purchase" && (
+            <div>
+              <label className="label-text">Unit Buying Cost ({curr}) — updates weighted average</label>
+              <input type="number" step="0.01" min="0" value={mvForm.unit_cost} onChange={(e) => setMvForm({ ...mvForm, unit_cost: e.target.value })} className="input-field tabular-nums" />
+            </div>
+          )}
+          <div>
+            <label className="label-text">Notes</label>
+            <input type="text" value={mvForm.notes} onChange={(e) => setMvForm({ ...mvForm, notes: e.target.value })} placeholder="Reason for stock update..." className="input-field" />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setMvTarget(null)} className="btn-secondary">Cancel</button>
+            <button type="submit" className="btn-primary">Confirm Stock Update</button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit Product Modal */}
+      <Modal
+        open={!!editTarget}
+        onClose={() => setEditTarget(null)}
+        title={editTarget ? `Edit Product — ${editTarget.name}` : "Edit Product"}
+        subtitle="Update selling price, buying cost, SKU, or reorder threshold."
+      >
+        {editTarget && (
+          <form onSubmit={handleUpdateProduct} className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="label-text">Product Name</label>
+                <input required type="text" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} className="input-field" />
+              </div>
+              <div>
+                <label className="label-text">Category</label>
+                <input type="text" value={editForm.category} onChange={(e) => setEditForm({ ...editForm, category: e.target.value })} className="input-field" />
+              </div>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div>
+                <label className="label-text">SKU</label>
+                <input type="text" value={editForm.sku} onChange={(e) => setEditForm({ ...editForm, sku: e.target.value })} className="input-field" />
+              </div>
+              <div>
+                <label className="label-text">Barcode</label>
+                <input type="text" value={editForm.barcode} onChange={(e) => setEditForm({ ...editForm, barcode: e.target.value })} className="input-field" />
+              </div>
+              <div>
+                <label className="label-text">Unit</label>
+                <input type="text" value={editForm.unit} onChange={(e) => setEditForm({ ...editForm, unit: e.target.value })} className="input-field" />
+              </div>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div>
+                <label className="label-text">Buying Cost ({curr})</label>
+                <input required type="number" step="0.01" min="0" value={editForm.purchase_cost} onChange={(e) => setEditForm({ ...editForm, purchase_cost: e.target.value })} className="input-field tabular-nums" />
+              </div>
+              <div>
+                <label className="label-text">Selling Price ({curr})</label>
+                <input required type="number" step="0.01" min="0" value={editForm.selling_price} onChange={(e) => setEditForm({ ...editForm, selling_price: e.target.value })} className="input-field tabular-nums" />
+              </div>
+              <div>
+                <label className="label-text">Low-Stock Alert</label>
+                <input type="number" min="0" value={editForm.low_stock_threshold} onChange={(e) => setEditForm({ ...editForm, low_stock_threshold: e.target.value })} className="input-field tabular-nums" />
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-200">
+              <button type="button" onClick={() => handleArchiveProduct(editTarget)} className="text-xs font-semibold text-red-700 hover:underline">
+                Archive Product
+              </button>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setEditTarget(null)} className="btn-secondary">Cancel</button>
+                <button type="submit" className="btn-primary">Save Changes</button>
+              </div>
+            </div>
+          </form>
+        )}
+      </Modal>
+    </div>
+  );
+}
