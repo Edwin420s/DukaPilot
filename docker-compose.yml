@@ -4,11 +4,12 @@ services:
     environment:
       POSTGRES_DB: dukapilot
       POSTGRES_USER: dukapilot
-      POSTGRES_PASSWORD: dukapilot
+      POSTGRES_PASSWORD: ${POSTGRES_OWNER_PASSWORD:-dukapilot}
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init-roles.sql:/docker-entrypoint-initdb.d/01-init-roles.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U dukapilot -d dukapilot"]
       interval: 5s
@@ -26,13 +27,17 @@ services:
     build: ./backend
     environment:
       APP_NAME: DukaPilot
-      ENVIRONMENT: development
+      ENVIRONMENT: ${ENVIRONMENT:-development}
       SECRET_KEY: ${SECRET_KEY:-dukapilot-docker-dev-secret-change-in-production-32bytes}
-      DATABASE_URL: postgresql+psycopg://dukapilot:dukapilot@db:5432/dukapilot
+      MPESA_WEBHOOK_SECRET: ${MPESA_WEBHOOK_SECRET:-dukapilot-mpesa-webhook-dev-secret}
+      BILLING_WEBHOOK_SECRET: ${BILLING_WEBHOOK_SECRET:-dukapilot-billing-webhook-dev-secret}
+      # Migrations run as schema owner; runtime API runs as non-superuser NOBYPASSRLS role dukapilot_app
+      MIGRATION_DATABASE_URL: postgresql+psycopg://dukapilot:${POSTGRES_OWNER_PASSWORD:-dukapilot}@db:5432/dukapilot
+      DATABASE_URL: postgresql+psycopg://dukapilot_app:${POSTGRES_APP_PASSWORD:-dukapilot_app_change_in_prod}@db:5432/dukapilot
       REDIS_URL: redis://redis:6379/0
-      CORS_ORIGINS: http://localhost:3000
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      SEED_DEMO_ON_STARTUP: "true"
+      SEED_DEMO_ON_STARTUP: ${SEED_DEMO_ON_STARTUP:-true}
     ports:
       - "8000:8000"
     depends_on:
@@ -40,14 +45,14 @@ services:
         condition: service_healthy
       redis:
         condition: service_started
-    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    command: sh -c "DATABASE_URL=\"$MIGRATION_DATABASE_URL\" alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
 
   worker:
     build: ./backend
     environment:
-      ENVIRONMENT: development
+      ENVIRONMENT: ${ENVIRONMENT:-development}
       SECRET_KEY: ${SECRET_KEY:-dukapilot-docker-dev-secret-change-in-production-32bytes}
-      DATABASE_URL: postgresql+psycopg://dukapilot:dukapilot@db:5432/dukapilot
+      DATABASE_URL: postgresql+psycopg://dukapilot_app:${POSTGRES_APP_PASSWORD:-dukapilot_app_change_in_prod}@db:5432/dukapilot
       REDIS_URL: redis://redis:6379/0
     depends_on:
       db:
