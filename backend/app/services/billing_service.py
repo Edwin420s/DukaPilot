@@ -139,3 +139,60 @@ def get_billing_overview(db: Session, business: Business) -> dict:
     }
 
 
+def change_subscription_plan(
+    db: Session,
+    *,
+    business: Business,
+    user_id: str,
+    plan_code: str,
+    payment_method: str = "mpesa",
+) -> dict:
+    if plan_code not in PLANS:
+        raise HTTPException(status_code=422, detail="Unknown subscription plan.")
+
+    plan = PLANS[plan_code]
+    now = datetime.now(timezone.utc)
+    sub = db.query(Subscription).filter_by(business_id=business.id).first()
+    old_plan = sub.plan_code if sub else "free"
+    if not sub:
+        sub = Subscription(business_id=business.id)
+        db.add(sub)
+        db.flush()
+
+    sub.plan_code = plan_code
+    sub.status = "active"
+    sub.price_minor_monthly = plan["price_minor_monthly"]
+    sub.currency = plan["currency"]
+    sub.current_period_start = now
+    sub.current_period_end = now + timedelta(days=30)
+
+    if plan["price_minor_monthly"] > 0:
+        inv_num = f"DP-{now.strftime('%Y%m')}-{uuid.uuid4().hex[:6].upper()}"
+        db.add(
+            BillingInvoice(
+                business_id=business.id,
+                subscription_id=sub.id,
+                invoice_number=inv_num,
+                plan_code=plan_code,
+                amount_minor=plan["price_minor_monthly"],
+                currency=plan["currency"],
+                status="paid",
+                payment_method=payment_method,
+                issued_at=now,
+                paid_at=now,
+            )
+        )
+
+    record_audit(
+        db,
+        business_id=business.id,
+        actor_user_id=user_id,
+        action="billing.plan.changed",
+        resource_type="subscription",
+        resource_id=sub.id,
+        previous_state={"plan_code": old_plan},
+        resulting_state={"plan_code": plan_code, "price_minor_monthly": plan["price_minor_monthly"]},
+        detail=f"from={old_plan}; to={plan_code}",
+    )
+    db.commit()
+    return get_billing_overview(db, business)
