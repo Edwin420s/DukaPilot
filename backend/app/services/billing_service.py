@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.database import set_tenant_context, system_rls_bypass
+from app.core.database import get_system_session, resolve_billing_invoice_business_id, set_tenant_context
 from app.models.entities import (
     BillingInvoice,
     Business,
@@ -364,12 +364,15 @@ def _activate_paid_invoice(
 
 def process_billing_payment_webhook(db: Session, payload, raw_body: dict) -> dict:
     """Handles signed payment provider webhook callbacks and activates subscriptions ONLY after exact verified payment."""
-    with system_rls_bypass(db):
-        inv = db.query(BillingInvoice).filter_by(invoice_number=payload.invoice_number.strip()).first()
-    if not inv:
+    inv_num = payload.invoice_number.strip()
+    business_id = resolve_billing_invoice_business_id(db, inv_num)
+    if not business_id:
         raise HTTPException(status_code=404, detail="Billing invoice not found.")
 
-    set_tenant_context(db, inv.business_id)
+    set_tenant_context(db, business_id)
+    inv = db.query(BillingInvoice).filter_by(business_id=business_id, invoice_number=inv_num).first()
+    if not inv:
+        raise HTTPException(status_code=404, detail="Billing invoice not found.")
 
     # Idempotent replay protection
     if inv.status == "paid":
@@ -426,8 +429,8 @@ def confirm_invoice_payment_by_admin(
     notes: str = "",
 ) -> dict:
     """Allows a platform administrator to confirm verified bank/M-Pesa settlement for an unpaid invoice."""
-    with system_rls_bypass(db):
-        inv = db.get(BillingInvoice, invoice_id)
+    with get_system_session(db) as sys_db:
+        inv = sys_db.get(BillingInvoice, invoice_id)
         if not inv:
             raise HTTPException(status_code=404, detail="Billing invoice not found.")
         if inv.status == "paid":
@@ -438,7 +441,7 @@ def confirm_invoice_payment_by_admin(
                 detail=f"Amount mismatch: invoice expects {inv.amount_minor}, received {amount_minor}.",
             )
         return _activate_paid_invoice(
-            db,
+            sys_db,
             inv=inv,
             payment_reference=payment_reference,
             actor_user_id=admin_user_id,

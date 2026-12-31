@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 from sqlalchemy.orm import Session
 
-from app.core.database import system_rls_bypass
+from app.core.database import get_system_session
 from app.core.security import hash_password
 from app.models.entities import (
     AuditEvent,
@@ -32,8 +32,8 @@ DEMO_ADMIN_PASSWORD = "DukaPilotAdmin2027!"
 
 def ensure_demo_data(db: Session) -> dict:
     """Idempotently seeds a realistic, clearly labelled Kenyan minimart demo shop & platform admin."""
-    with system_rls_bypass(db):
-        return _ensure_demo_data_inner(db)
+    with get_system_session(db) as sys_db:
+        return _ensure_demo_data_inner(sys_db)
 
 
 def _ensure_demo_data_inner(db: Session) -> dict:
@@ -463,8 +463,8 @@ def _ensure_demo_data_inner(db: Session) -> dict:
 
 def reset_demo_data(db: Session) -> dict:
     """Safely resets ONLY the clearly labelled demo business (is_demo=True) to a clean initial state."""
-    with system_rls_bypass(db):
-        return _reset_demo_data_inner(db)
+    with get_system_session(db) as sys_db:
+        return _reset_demo_data_inner(sys_db)
 
 
 def _reset_demo_data_inner(db: Session) -> dict:
