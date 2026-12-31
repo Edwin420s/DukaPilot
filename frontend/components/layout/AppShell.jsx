@@ -267,14 +267,14 @@ export default function AppShell({ children }) {
   return (
     <div className="flex min-h-screen bg-paper text-ink">
       {/* Desktop Calm Sidebar */}
-      <aside className="no-print hidden w-64 shrink-0 flex-col border-r border-stone-200 bg-white lg:flex">
-        <div className="flex items-center gap-2.5 border-b border-stone-200 px-5 py-4">
+      <aside className="no-print hidden w-64 shrink-0 flex-col border-r border-stone-200/80 bg-white lg:flex">
+        <div className="flex items-center gap-2.5 border-b border-stone-200/80 px-5 py-4">
           <Link href="/app" className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-forest text-base font-extrabold text-white">
+            <span className="hero-emerald flex h-9 w-9 items-center justify-center rounded-xl text-base font-extrabold text-white shadow-sm">
               D
             </span>
             <div>
-              <div className="text-base font-extrabold tracking-tight text-ink leading-none">DukaPilot</div>
+              <div className="text-base font-extrabold leading-none tracking-tight text-ink">DukaPilot</div>
               <div className="text-[11px] font-medium text-stone-500">{t("brandTagline")}</div>
             </div>
           </Link>

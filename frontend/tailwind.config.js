@@ -8,22 +8,23 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        ink: "#13201B",
-        muted: "#52605A",
+        ink: "#0F1D18",
+        muted: "#52635C",
         forest: {
-          DEFAULT: "#1F513F",
-          dark: "#173E30",
-          light: "#2B6E56",
-          soft: "#EAF3EE",
+          DEFAULT: "#114B3A",
+          dark: "#0A3327",
+          light: "#1E6B54",
+          soft: "#E9F5F0",
         },
-        paper: "#F6F7F4",
+        paper: "#F7F8F6",
         sand: "#ECEFE9",
         amberbrand: "#B45309",
         danger: "#B91C1C",
       },
       boxShadow: {
-        card: "0 1px 2px rgba(19, 32, 27, 0.04), 0 4px 12px rgba(19, 32, 27, 0.03)",
-        soft: "0 8px 30px rgba(19, 32, 27, 0.07)",
+        card: "0 1px 2px rgba(15, 29, 24, 0.035), 0 6px 20px rgba(15, 29, 24, 0.03)",
+        elevated: "0 4px 12px rgba(15, 29, 24, 0.06), 0 18px 40px rgba(15, 29, 24, 0.06)",
+        soft: "0 12px 36px rgba(15, 29, 24, 0.08)",
       },
     },
   },
