@@ -38,6 +38,7 @@ from app.services.demo_seed import (
     reset_demo_data,
 )
 from app.services.intelligence_service import refresh_and_list_recommendations
+from app.services.ml_forecasting_service import compute_shop_intelligence_story
 
 router = APIRouter()
 
@@ -73,6 +74,52 @@ def get_public_demo_snapshot(db: Session = Depends(get_db)):
         "personal_withdrawals_minor": perf["personal_withdrawals_minor"],
         "completeness_level": ov["data_completeness"]["level"],
         "top_action": recs[0]["title"] if recs else "All balances and stock levels are healthy.",
+    }
+
+
+@router.get("/public/demo-story")
+def get_public_demo_story(db: Session = Depends(get_db)):
+    """Returns Mama Amina's live ledger-backed Shop Story, Health Score, 14-day Forecast & Insights for the landing page."""
+    info = ensure_demo_data(db)
+    biz = db.get(Business, info["business_id"])
+    set_tenant_context(db, biz.id)
+    ov = get_dashboard_overview(db, biz)
+    recs = refresh_and_list_recommendations(db, biz)
+    story = compute_shop_intelligence_story(db, biz, language="en", horizon_days=14)
+    fin = ov["financial_overview"]
+    perf = ov["performance_overview"]
+    wc = ov["working_capital"]
+    return {
+        "business_name": biz.name,
+        "location": biz.location,
+        "currency": biz.currency,
+        "safe_to_spend_on_stock_minor": wc["safe_to_spend_on_stock_minor"],
+        "available_cash_minor": wc["available_cash_minor"],
+        "immediate_obligations_minor": wc["immediate_obligations_minor"],
+        "protected_reserves_minor": wc["protected_reserves_minor"],
+        "eligible_receivables_minor": wc["eligible_receivables_minor"],
+        "today_received_minor": ov["today"]["money_received_minor"],
+        "outstanding_receivables_minor": fin["outstanding_receivables_minor"],
+        "overdue_receivables_minor": fin["overdue_receivables_minor"],
+        "net_operating_result_minor": perf["net_operating_result_minor"],
+        "personal_withdrawals_minor": perf["personal_withdrawals_minor"],
+        "completeness_level": ov["data_completeness"]["level"],
+        "top_action": recs[0]["title"] if recs else "All balances and stock levels are healthy.",
+        "health": story["health"],
+        "story": story["story"],
+        "money_composition": story["money_composition"],
+        "cash_forecast": {
+            "headline": story["cash_forecast"]["headline"],
+            "verdict": story["cash_forecast"]["verdict"],
+            "projected_end_cash_minor": story["cash_forecast"]["projected_end_cash_minor"],
+            "lowest_projected_cash_minor": story["cash_forecast"]["lowest_projected_cash_minor"],
+            "reserve_floor_minor": story["cash_forecast"]["reserve_floor_minor"],
+            "history": story["cash_forecast"]["history"][-7:],
+            "forecast": story["cash_forecast"]["forecast"][:7],
+        },
+        "urgent_stockouts": story["product_intelligence"]["urgent_stockouts"][:3],
+        "anomalies": story["anomalies"][:2],
+        "top_customer_scores": story["customer_scores"][:3],
     }
 
 
