@@ -484,3 +484,90 @@ def record_business_transaction(
             )
         )
 
+    elif tx_type == "supplier_payment" and supplier:
+        db.add(
+            SupplierPayment(
+                business_id=business.id,
+                supplier_id=supplier.id,
+                supplier_invoice_id=payload.supplier_invoice_id,
+                transaction_id=tx.id,
+                amount_minor=amount,
+                payment_method=payload.payment_method,
+                account_id=used_account_id,
+                payment_date=eff_date,
+                notes=description[:300],
+                created_by=user_id,
+            )
+        )
+        remaining = amount
+        if payload.supplier_invoice_id:
+            target = (
+                db.query(SupplierInvoice)
+                .filter(
+                    SupplierInvoice.id == payload.supplier_invoice_id,
+                    SupplierInvoice.business_id == business.id,
+                    SupplierInvoice.supplier_id == supplier.id,
+                )
+                .first()
+            )
+            invoices = [target] if target else []
+        else:
+            invoices = (
+                db.query(SupplierInvoice)
+                .filter(
+                    SupplierInvoice.business_id == business.id,
+                    SupplierInvoice.supplier_id == supplier.id,
+                    SupplierInvoice.status.in_(["unpaid", "partial"]),
+                )
+                .order_by(SupplierInvoice.due_date.asc(), SupplierInvoice.created_at.asc())
+                .all()
+            )
+        for inv in invoices:
+            if remaining <= 0:
+                break
+            owed = max(inv.total_minor - inv.paid_minor, 0)
+            applied = min(owed, remaining)
+            if applied > 0:
+                inv.paid_minor += applied
+                remaining -= applied
+                inv.status = "paid" if inv.paid_minor >= inv.total_minor else "partial"
+
+    # Log M-Pesa reference into MpesaTransaction log when provided
+    if tx.mpesa_reference:
+        existing_mp = (
+            db.query(MpesaTransaction)
+            .filter_by(business_id=business.id, mpesa_receipt=tx.mpesa_reference)
+            .first()
+        )
+        if existing_mp:
+            existing_mp.matched_transaction_id = tx.id
+            tx.verification_status = existing_mp.verification_status
+        else:
+            db.add(
+                MpesaTransaction(
+                    business_id=business.id,
+                    mpesa_receipt=tx.mpesa_reference,
+                    amount_minor=amount,
+                    tx_type="c2b_till" if tx_type in ("cash_sale", "customer_payment", "other_income") else "b2c_payout",
+                    verification_status=ver_status if ver_status != "confirmed" else "manually_recorded",
+                    matched_transaction_id=tx.id,
+                )
+            )
+
+    record_audit(
+        db,
+        business_id=business.id,
+        actor_user_id=user_id,
+        action=f"transaction.{tx_type}.recorded",
+        resource_type="business_transaction",
+        resource_id=tx.id,
+        detail=f"ref={tx.reference}; amount_minor={amount}; method={tx.payment_method}",
+        resulting_state={"tx_type": tx_type, "amount_minor": amount, "status": "confirmed"},
+    )
+
+    if commit:
+        db.commit()
+        db.refresh(tx)
+    return tx
+
+
