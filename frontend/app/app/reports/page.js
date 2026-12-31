@@ -172,3 +172,78 @@ export default function ReportsPage() {
             ))}
           </div>
 
+          {/* Live Statement Viewer & Exporters */}
+          <div className="space-y-5 lg:col-span-8">
+            <div className="card p-6">
+              <div className="flex flex-wrap items-end justify-between gap-4 border-b border-stone-200 pb-4">
+                <div>
+                  <h2 className="text-lg font-extrabold text-ink">{reportData?.title || "Loading report..."}</h2>
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-stone-500">
+                    <span>Verified from accounting records</span>
+                    {reportData?.summary?.is_balanced === true && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 font-bold text-emerald-800 border border-emerald-200">
+                        <CheckCircle2 className="h-3 w-3" /> Balanced
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input type="date" value={periodStart} onChange={(e) => setPeriodStart(e.target.value)} className="input-field w-auto py-1.5 text-xs" />
+                  <span className="text-xs text-stone-400">to</span>
+                  <input type="date" value={periodEnd} onChange={(e) => setPeriodEnd(e.target.value)} className="input-field w-auto py-1.5 text-xs" />
+                </div>
+              </div>
+
+              {/* Export Buttons */}
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button type="button" onClick={() => handleExport("pdf")} disabled={!!exporting} className="btn-primary text-xs">
+                  <FileText className="h-3.5 w-3.5" /> {exporting === "pdf" ? "Generating PDF..." : "Download PDF"}
+                </button>
+                <button type="button" onClick={() => handleExport("xlsx")} disabled={!!exporting} className="btn-secondary text-xs">
+                  <FileSpreadsheet className="h-3.5 w-3.5" /> {exporting === "xlsx" ? "Generating..." : "Download Excel (.xlsx)"}
+                </button>
+                <button type="button" onClick={() => handleExport("csv")} disabled={!!exporting} className="btn-secondary text-xs">
+                  <Download className="h-3.5 w-3.5" /> {exporting === "csv" ? "Generating..." : "Download CSV"}
+                </button>
+              </div>
+
+              {/* Table */}
+              {reportData && (
+                <div className="mt-5 overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead>
+                      <tr className="border-b border-stone-200 bg-paper text-xs uppercase text-stone-500">
+                        {reportData.columns.map((col, idx) => (
+                          <th key={idx} className={`px-3 py-2.5 ${idx === reportData.columns.length - 1 ? "text-right" : ""}`}>
+                            {col}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stone-100">
+                      {reportData.rows.length === 0 ? (
+                        <tr><td colSpan={reportData.columns.length} className="py-8 text-center text-stone-500">No entries recorded for this period.</td></tr>
+                      ) : (
+                        reportData.rows.map((row, rIdx) => {
+                          const isHeading = row[0] && ["ASSETS", "LIABILITIES", "OWNER EQUITY"].includes(row[0]);
+                          const isTotal = row[0]?.startsWith("Total") || row[0]?.startsWith("Net ") || row[1] === "TOTAL";
+                          return (
+                            <tr key={rIdx} className={isHeading ? "bg-stone-100 font-bold" : isTotal ? "bg-forest-soft/60 font-bold" : ""}>
+                              {row.map((cell, cIdx) => (
+                                <td
+                                  key={cIdx}
+                                  className={`px-3 py-2.5 tabular-nums ${cIdx === row.length - 1 ? "text-right font-semibold" : ""}`}
+                                >
+                                  {cell}
+                                </td>
+                              ))}
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
