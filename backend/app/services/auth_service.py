@@ -145,12 +145,44 @@ def login_user(
 
 
 def logout_user(db: Session, request: Request, response: Response) -> dict:
+    import hmac
+
+    import jwt
+
+    from app.core.security import ALGORITHM
+
     raw_cookie = request.cookies.get(settings.cookie_name)
     if raw_cookie:
-        sess = db.query(UserSession).filter_by(token_hash=hash_token(raw_cookie)).first()
+        sess = db.query(UserSession).filter_by(token_hash=hash_token(raw_cookie), is_revoked=False).first()
         if sess:
+            csrf_header = request.headers.get("X-CSRF-Token", "").strip()
+            csrf_cookie = request.cookies.get(settings.csrf_cookie_name, "").strip()
+            if (
+                not csrf_header
+                or not csrf_cookie
+                or not hmac.compare_digest(csrf_header, csrf_cookie)
+                or not hmac.compare_digest(csrf_header, sess.csrf_token)
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Invalid or missing CSRF token.",
+                )
             sess.is_revoked = True
             db.commit()
+
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.startswith("Bearer "):
+        try:
+            payload = jwt.decode(auth_header[7:].strip(), settings.secret_key, algorithms=[ALGORITHM])
+            sid = payload.get("sid")
+            if sid:
+                sess = db.get(UserSession, sid)
+                if sess:
+                    sess.is_revoked = True
+                    db.commit()
+        except jwt.PyJWTError:
+            pass
+
     clear_session_cookies(response)
     return {"status": "signed_out"}
 

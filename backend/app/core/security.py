@@ -15,6 +15,7 @@ from app.core.database import get_db
 from app.models.entities import User, UserSession
 
 ALGORITHM = "HS256"
+UNSAFE_HTTP_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 _hasher = PasswordHasher(time_cost=2, memory_cost=65536, parallelism=2)
 
 
@@ -187,6 +188,22 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
         )
         if not sess or ensure_utc(sess.expires_at) < utcnow():
             raise credentials_error
+
+        # Enforce server-bound double-submit CSRF verification on all cookie-authenticated mutations
+        if request.method.upper() in UNSAFE_HTTP_METHODS:
+            csrf_header = request.headers.get("X-CSRF-Token", "").strip()
+            csrf_cookie = request.cookies.get(settings.csrf_cookie_name, "").strip()
+            if (
+                not csrf_header
+                or not csrf_cookie
+                or not hmac.compare_digest(csrf_header, csrf_cookie)
+                or not hmac.compare_digest(csrf_header, sess.csrf_token)
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Invalid or missing CSRF token. Refresh the page and try again.",
+                )
+
         user = db.get(User, sess.user_id)
         if not user or not user.is_active:
             raise credentials_error
