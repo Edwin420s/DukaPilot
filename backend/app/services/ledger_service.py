@@ -415,3 +415,81 @@ def post_opening_balances(
     return entry
 
 
+def compute_account_balances(
+    db: Session,
+    business_id: str,
+    *,
+    start_date: date | None = None,
+    end_date: date | None = None,
+) -> list[dict]:
+    """Computes exact normal-balance-aware balances for all accounts from immutable journal lines."""
+    accounts = (
+        db.query(FinancialAccount)
+        .filter(FinancialAccount.business_id == business_id)
+        .order_by(FinancialAccount.code.asc(), FinancialAccount.name.asc())
+        .all()
+    )
+
+    q = (
+        db.query(
+            JournalLine.account_id,
+            func.coalesce(func.sum(JournalLine.debit_minor), 0).label("debit_sum"),
+            func.coalesce(func.sum(JournalLine.credit_minor), 0).label("credit_sum"),
+        )
+        .join(JournalEntry, JournalEntry.id == JournalLine.entry_id)
+        .filter(JournalEntry.business_id == business_id)
+    )
+    if start_date:
+        q = q.filter(JournalEntry.entry_date >= start_date)
+    if end_date:
+        q = q.filter(JournalEntry.entry_date <= end_date)
+    q = q.group_by(JournalLine.account_id)
+
+    sums = {row.account_id: (int(row.debit_sum), int(row.credit_sum)) for row in q.all()}
+
+    results = []
+    for acc in accounts:
+        d_sum, c_sum = sums.get(acc.id, (0, 0))
+        if acc.normal_balance == "debit":
+            balance = d_sum - c_sum
+        else:
+            balance = c_sum - d_sum
+        results.append({
+            "account_id": acc.id,
+            "code": acc.code,
+            "name": acc.name,
+            "category": acc.category,
+            "normal_balance": acc.normal_balance,
+            "account_type": acc.account_type,
+            "is_payment_account": acc.is_payment_account,
+            "provider_name": acc.provider_name,
+            "account_ref": acc.account_ref,
+            "currency": acc.currency,
+            "debit_minor": d_sum,
+            "credit_minor": c_sum,
+            "balance_minor": balance,
+        })
+    return results
+
+
+def get_single_account_balance(db: Session, business_id: str, account_id: str, up_to: date | None = None) -> int:
+    acc = (
+        db.query(FinancialAccount)
+        .filter(FinancialAccount.id == account_id, FinancialAccount.business_id == business_id)
+        .first()
+    )
+    if not acc:
+        raise HTTPException(status_code=404, detail="Financial account not found.")
+    q = (
+        db.query(
+            func.coalesce(func.sum(JournalLine.debit_minor), 0),
+            func.coalesce(func.sum(JournalLine.credit_minor), 0),
+        )
+        .join(JournalEntry, JournalEntry.id == JournalLine.entry_id)
+        .filter(JournalEntry.business_id == business_id, JournalLine.account_id == account_id)
+    )
+    if up_to:
+        q = q.filter(JournalEntry.entry_date <= up_to)
+    d_sum, c_sum = q.first()
+    d_sum, c_sum = int(d_sum), int(c_sum)
+    return (d_sum - c_sum) if acc.normal_balance == "debit" else (c_sum - d_sum)
