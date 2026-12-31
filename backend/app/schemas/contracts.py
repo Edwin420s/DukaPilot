@@ -312,3 +312,105 @@ class StockMovementIn(BaseModel):
     notes: str = Field(default="", max_length=300)
 
 
+class ExpenseCategoryIn(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+
+
+# ============================================================================
+# INTELLIGENCE, REPORTS, SYNC, MPESA, BILLING, CONTACT
+# ============================================================================
+
+class AiAskIn(BaseModel):
+    question: str = Field(min_length=2, max_length=800)
+    language: Literal["en", "sw"] = "en"
+
+
+class RecommendationPatch(BaseModel):
+    status: Literal["active", "acknowledged", "resolved", "dismissed"]
+
+
+class ReportRequestIn(BaseModel):
+    report_type: Literal[
+        "daily_cash",
+        "income_statement",
+        "cash_flow",
+        "balance_sheet",
+        "trial_balance",
+        "customer_debt",
+        "supplier_payable",
+        "inventory_valuation",
+        "expense_report",
+        "product_profitability",
+        "reconciliation_report",
+    ]
+    export_format: Literal["json", "csv", "xlsx", "pdf"] = "pdf"
+    period_start: date | None = None
+    period_end: date | None = None
+
+
+class CsvImportCommitIn(BaseModel):
+    import_type: Literal["products", "transactions", "customers", "suppliers"]
+    csv_content: str = Field(min_length=5)
+    default_account_id: str | None = None
+
+
+class SyncItemIn(BaseModel):
+    client_operation_id: str = Field(min_length=3, max_length=80)
+    operation_type: Literal["transaction"] = "transaction"
+    payload: dict[str, Any]
+
+
+class SyncBatchIn(BaseModel):
+    operations: list[SyncItemIn] = Field(min_length=1, max_length=100)
+
+
+class MpesaRecordIn(BaseModel):
+    mpesa_receipt: str = Field(min_length=4, max_length=64)
+    phone_number: str = Field(default="", max_length=32)
+    payer_name: str = Field(default="", max_length=140)
+    amount_minor: int = Field(gt=0)
+    tx_type: Literal["c2b_till", "stk_push", "b2c_payout"] = "c2b_till"
+    verification_status: Literal["manually_recorded", "customer_confirmed"] = "manually_recorded"
+    matched_transaction_id: str | None = None
+
+
+class MpesaWebhookIn(BaseModel):
+    business_id: str
+    mpesa_receipt: str = Field(min_length=4, max_length=64)
+    phone_number: str = ""
+    payer_name: str = ""
+    amount_minor: int = Field(gt=0)
+    tx_type: Literal["c2b_till", "stk_push", "b2c_payout"] = "c2b_till"
+
+
+class NotificationPrefPatch(BaseModel):
+    daily_summary_enabled: bool | None = None
+    low_stock_alerts: bool | None = None
+    overdue_debt_alerts: bool | None = None
+    supplier_due_alerts: bool | None = None
+    email_enabled: bool | None = None
+    sms_enabled: bool | None = None
+
+
+class SubscriptionChangeIn(BaseModel):
+    plan_code: Literal["free", "starter", "growth", "business"]
+    payment_method: Literal["mpesa", "card", "invoice"] = "mpesa"
+
+
+class ContactInquiryIn(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    email: EmailStr
+    phone: str = Field(default="", max_length=40)
+    shop_name: str = Field(default="", max_length=180)
+    message: str = Field(min_length=10, max_length=2000)
+
+
+class BusinessOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    name: str
+    business_type: str
+    location: str
+    country_code: str
+    currency: str
+    timezone: str
