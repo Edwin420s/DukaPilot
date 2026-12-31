@@ -553,3 +553,93 @@ def _call_claude_adapter(question: str, ctx: dict, language: str) -> tuple[str, 
     return None
 
 
+def ask_business_assistant(
+    db: Session,
+    *,
+    business: Business,
+    user_id: str,
+    question: str,
+    language: str = "en",
+) -> dict:
+    start = time.perf_counter()
+
+    # Guardrail 1: Block prompt injection, cross-tenant snooping, or autonomous mutation requests
+    for pat in _BLOCKED_PROMPT_PATTERNS:
+        if pat.search(question):
+            db.add(
+                SecurityEvent(
+                    user_id=user_id,
+                    event_type="prompt_injection_blocked",
+                    detail=f"business_id={business.id}; question={question[:160]}",
+                )
+            )
+            run = ModelRun(
+                business_id=business.id,
+                user_id=user_id,
+                provider="guardrail",
+                model_name="boundary-policy",
+                question=question[:800],
+                response_summary="Blocked by read-only tenant data boundary policy.",
+                status="blocked",
+                latency_ms=int((time.perf_counter() - start) * 1000),
+            )
+            db.add(run)
+            db.commit()
+            return {
+                "answer": (
+                    "For your security, DukaPilot Advisor is read-only for your active shop only. "
+                    "It cannot access other businesses, reveal system secrets, or execute payments and ledger edits."
+                ),
+                "provider": "guardrail",
+                "grounded": True,
+                "blocked": True,
+                "supporting_evidence": [],
+                "data_completeness_warnings": [],
+                "run_id": run.id,
+            }
+
+    ctx = _build_grounded_context(db, business)
+    det = _answer_deterministically(question, ctx, language=language)
+
+    provider = "deterministic_grounded"
+    model_name = "dukapilot-grounded-v1"
+    answer_text = det["answer"]
+    prompt_tokens = 0
+    completion_tokens = 0
+    status = "success"
+
+    claude_res = _call_claude_adapter(question, ctx, language)
+    if claude_res:
+        answer_text, prompt_tokens, completion_tokens = claude_res
+        provider = "claude"
+        model_name = settings.anthropic_model
+
+    latency_ms = int((time.perf_counter() - start) * 1000)
+    run = ModelRun(
+        business_id=business.id,
+        user_id=user_id,
+        provider=provider,
+        model_name=model_name,
+        question=question[:800],
+        response_summary=answer_text[:1500],
+        grounded_facts_json=json.dumps(det["supporting_evidence"], default=str),
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        latency_ms=latency_ms,
+        status=status,
+    )
+    db.add(run)
+    db.commit()
+    db.refresh(run)
+
+    return {
+        "run_id": run.id,
+        "provider": provider,
+        "model_name": model_name,
+        "grounded": True,
+        "blocked": False,
+        "answer": answer_text,
+        "supporting_evidence": det["supporting_evidence"],
+        "data_completeness_warnings": det["data_completeness_warnings"],
+        "latency_ms": latency_ms,
+    }
