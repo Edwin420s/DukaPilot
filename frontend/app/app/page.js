@@ -415,3 +415,110 @@ export default function DashboardPage() {
             </div>
           </div>
 
+          {/* Prioritized Next Actions + Recent Activity */}
+          <div className="grid gap-5 lg:grid-cols-12">
+            <div className="card p-5 lg:col-span-6">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Lightbulb className="h-4 w-4 text-forest" />
+                  <h2 className="text-base font-bold text-ink">{t("dashboard.priorityActions")}</h2>
+                </div>
+                <Link href="/app/assistant" className="text-xs font-bold text-forest hover:underline">
+                  Ask Advisor &rarr;
+                </Link>
+              </div>
+              <div className="mt-4 space-y-3">
+                {recs.length === 0 ? (
+                  <p className="rounded-xl bg-paper p-4 text-sm text-stone-600">
+                    Everything looks healthy! No urgent cash, stock, or credit warnings right now.
+                  </p>
+                ) : (
+                  recs.slice(0, 4).map((r) => (
+                    <div key={r.id} className="rounded-xl border border-stone-200 bg-paper p-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="text-sm font-bold text-ink">{r.title}</div>
+                        <StatusBadge status={r.priority} />
+                      </div>
+                      <p className="mt-1.5 text-xs leading-relaxed text-stone-600">{r.explanation}</p>
+                      <div className="mt-2 text-xs font-semibold text-forest">
+                        Next step: {r.required_user_action}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            <div className="card p-5 lg:col-span-6">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold text-ink">{t("dashboard.recentActivity")}</h2>
+                <Link href="/app/transactions" className="text-xs font-bold text-forest hover:underline">
+                  View All &rarr;
+                </Link>
+              </div>
+              <div className="mt-4 divide-y divide-stone-100">
+                {recentTxs.length === 0 ? (
+                  <p className="py-8 text-center text-sm text-stone-500">
+                    No activity recorded yet. Tap &ldquo;+ Record&rdquo; above to log your first sale or expense.
+                  </p>
+                ) : (
+                  recentTxs.map((tx) => {
+                    const isInflow = ["cash_sale", "customer_payment", "other_income", "owner_contribution"].includes(tx.tx_type);
+                    return (
+                      <div key={tx.id} className="flex items-center justify-between gap-3 py-3">
+                        <div className="min-w-0">
+                          <div className="truncate text-sm font-semibold text-ink">{tx.description}</div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-stone-500">
+                            <span>{tx.tx_date}</span>
+                            <span>·</span>
+                            <span className="capitalize">{t(`txTypes.${tx.tx_type}`)}</span>
+                            {tx.mpesa_reference && <StatusBadge status={tx.verification_status} />}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div
+                            className={`text-sm font-bold tabular-nums ${
+                              tx.status === "reversed"
+                                ? "text-stone-400 line-through"
+                                : isInflow
+                                ? "text-emerald-700"
+                                : "text-ink"
+                            }`}
+                          >
+                            {isInflow ? "+" : "-"} {formatMoney(tx.amount_minor, curr)}
+                          </div>
+                          <div className="text-[11px] uppercase text-stone-400">{tx.payment_method}</div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Stock Health Strip */}
+          <div className="card flex flex-wrap items-center justify-between gap-4 p-5">
+            <div className="flex items-center gap-3">
+              <div className="rounded-2xl bg-forest-soft p-3 text-forest">
+                <Package className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="text-sm font-bold text-ink">
+                  Shop Stock Value: {formatMoney(op.inventory_value_minor, curr)} ({op.product_count} products)
+                </div>
+                <p className="text-xs text-stone-500">
+                  {op.low_stock_count} low-stock item(s) · {op.slow_moving_count} slow-moving item(s) holding{" "}
+                  {formatMoney(op.slow_moving_capital_minor, curr)}
+                </p>
+              </div>
+            </div>
+            <Link href="/app/inventory" className="btn-secondary">
+              Inspect Stock <ArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
