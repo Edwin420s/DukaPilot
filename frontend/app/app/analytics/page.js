@@ -79,3 +79,140 @@ export default function AnalyticsPage() {
       ]
     : [];
 
+  async function handleSavePolicy(e) {
+    e.preventDefault();
+    setSavingPolicy(true);
+    try {
+      await apiRequest(`/businesses/${activeBusinessId}`, {
+        method: "PATCH",
+        body: {
+          awc_receivable_eligibility_pct: parseInt(policyForm.awc_receivable_eligibility_pct, 10),
+          awc_payable_window_days: parseInt(policyForm.awc_payable_window_days, 10),
+          awc_protected_reserve_pct: parseInt(policyForm.awc_protected_reserve_pct, 10),
+          awc_protected_reserve_minor: parseMajorToMinor(policyForm.awc_protected_reserve_major),
+        },
+      });
+      triggerRefresh();
+      showToast("Working capital protection policy updated.");
+    } catch (err) {
+      showToast(err.message, "error");
+    } finally {
+      setSavingPolicy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight text-ink">Business Analytics</h1>
+          <p className="text-sm text-stone-500">
+            Visual cash-flow trends, product margins, customer debt aging, and working-capital reserve controls.
+          </p>
+        </div>
+        <div className="inline-flex rounded-xl border border-stone-200 bg-white p-1">
+          {[7, 14, 30].map((d) => (
+            <button
+              key={d}
+              type="button"
+              onClick={() => setDays(d)}
+              className={`rounded-lg px-3 py-1.5 text-xs font-bold ${days === d ? "bg-forest text-white" : "text-stone-600"}`}
+            >
+              Last {d} Days
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Cash-Flow Trends Chart */}
+      <div className="card p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold text-ink">Daily Cash Flow ({days} Days)</h2>
+            <p className="text-xs text-stone-500">Money received vs. shop spending vs. personal withdrawals ({curr}).</p>
+          </div>
+          {cashFlow && (
+            <div className="flex flex-wrap gap-4 text-xs">
+              <span>Inflow: <strong className="text-emerald-700 tabular-nums">{formatMoney(cashFlow.totals.inflow_minor, curr)}</strong></span>
+              <span>Outflow: <strong className="text-ink tabular-nums">{formatMoney(cashFlow.totals.outflow_minor, curr)}</strong></span>
+              <span>Personal: <strong className="text-amber-800 tabular-nums">{formatMoney(cashFlow.totals.withdrawals_minor, curr)}</strong></span>
+            </div>
+          )}
+        </div>
+        <div className="mt-5 h-72 w-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={chartData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#E7E5E4" />
+              <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#57534E" }} />
+              <YAxis tick={{ fontSize: 11, fill: "#57534E" }} />
+              <Tooltip />
+              <Legend wrapperStyle={{ fontSize: 12 }} />
+              <Bar dataKey="Money In" fill="#1F513F" radius={[6, 6, 0, 0]} />
+              <Bar dataKey="Money Spent" fill="#78716C" radius={[6, 6, 0, 0]} />
+              <Bar dataKey="Personal Withdrawals" fill="#D97706" radius={[6, 6, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+
+      {/* Product Margins + Credit Aging */}
+      <div className="grid gap-5 lg:grid-cols-12">
+        <div className="card p-6 lg:col-span-7">
+          <h2 className="text-base font-bold text-ink">Product Profitability Leaderboard (30 Days)</h2>
+          <p className="text-xs text-stone-500">Which items actually earn the most profit after cost of goods.</p>
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-stone-200 text-xs uppercase text-stone-500">
+                <tr>
+                  <th className="pb-2">Product</th>
+                  <th className="pb-2 text-right">Sold</th>
+                  <th className="pb-2 text-right">Revenue</th>
+                  <th className="pb-2 text-right">Gross Profit</th>
+                  <th className="pb-2 text-right">Margin</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {(profit?.product_profitability || []).length === 0 ? (
+                  <tr><td colSpan={5} className="py-6 text-center text-stone-500">Record sales linked to products to rank profitability.</td></tr>
+                ) : (
+                  profit.product_profitability.map((p) => (
+                    <tr key={p.product_id}>
+                      <td className="py-2.5 font-semibold text-ink">{p.product_name}</td>
+                      <td className="py-2.5 text-right tabular-nums">{p.units_sold}</td>
+                      <td className="py-2.5 text-right tabular-nums">{formatMoney(p.revenue_minor, curr)}</td>
+                      <td className="py-2.5 text-right font-bold text-emerald-700 tabular-nums">{formatMoney(p.gross_profit_minor, curr)}</td>
+                      <td className="py-2.5 text-right text-xs font-bold text-forest tabular-nums">{p.margin_pct}%</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="card p-6 lg:col-span-5">
+          <h2 className="text-base font-bold text-ink">Customer Credit Aging</h2>
+          <p className="text-xs text-stone-500">{credit?.policy_note}</p>
+          <div className="mt-4 h-52 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={agingData}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#E7E5E4" />
+                <XAxis dataKey="bucket" tick={{ fontSize: 10, fill: "#57534E" }} />
+                <YAxis tick={{ fontSize: 10, fill: "#57534E" }} />
+                <Tooltip />
+                <Bar dataKey="amount" name={`Owed (${curr})`} fill="#B91C1C" radius={[6, 6, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+          {credit?.debtors?.slice(0, 3).map((d) => (
+            <div key={d.customer_id} className="mt-2.5 flex items-center justify-between rounded-xl bg-paper px-3 py-2 text-xs">
+              <div>
+                <div className="font-bold text-ink">{d.customer_name}</div>
+                <div className="text-stone-500">{d.explanation}</div>
+              </div>
+              <StatusBadge status={d.collection_priority} />
+            </div>
+          ))}
+        </div>
+      </div>
+
