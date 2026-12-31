@@ -466,3 +466,113 @@ export default function AppShell({ children }) {
           </div>
         )}
 
+        {/* Page Body */}
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 pb-24 sm:px-6 lg:pb-10">{children}</main>
+      </div>
+
+      {/* Mobile Bottom Navigation Bar (Large Touch Targets!) */}
+      <nav className="no-print fixed bottom-0 left-0 right-0 z-30 flex items-center justify-around border-t border-stone-200 bg-white px-2 py-2 lg:hidden">
+        <Link
+          href="/app"
+          className={`flex flex-col items-center gap-0.5 rounded-xl px-3 py-1 text-[11px] font-semibold ${
+            pathname === "/app" ? "text-forest" : "text-stone-500"
+          }`}
+        >
+          <Home className="h-5 w-5" />
+          <span>Today</span>
+        </Link>
+        <Link
+          href="/app/money"
+          className={`flex flex-col items-center gap-0.5 rounded-xl px-3 py-1 text-[11px] font-semibold ${
+            pathname.startsWith("/app/money") ? "text-forest" : "text-stone-500"
+          }`}
+        >
+          <Wallet className="h-5 w-5" />
+          <span>Money</span>
+        </Link>
+        {activeBusiness && activeBusiness.role !== "viewer" && (
+          <button
+            type="button"
+            onClick={() => openQuickRecord("cash_sale")}
+            className="-mt-6 flex h-12 w-12 items-center justify-center rounded-2xl bg-forest text-white shadow-lg"
+            aria-label="Record Transaction"
+          >
+            <Plus className="h-6 w-6" />
+          </button>
+        )}
+        <Link
+          href="/app/customers"
+          className={`flex flex-col items-center gap-0.5 rounded-xl px-3 py-1 text-[11px] font-semibold ${
+            pathname.startsWith("/app/customers") ? "text-forest" : "text-stone-500"
+          }`}
+        >
+          <Users className="h-5 w-5" />
+          <span>Credit</span>
+        </Link>
+        <Link
+          href="/app/assistant"
+          className={`flex flex-col items-center gap-0.5 rounded-xl px-3 py-1 text-[11px] font-semibold ${
+            pathname.startsWith("/app/assistant") ? "text-forest" : "text-stone-500"
+          }`}
+        >
+          <Lightbulb className="h-5 w-5" />
+          <span>Advisor</span>
+        </Link>
+      </nav>
+
+      {/* Global Quick Record Modal */}
+      <QuickRecordModal />
+
+      {/* Create New Shop Modal */}
+      <Modal
+        open={newShopOpen}
+        onClose={() => setNewShopOpen(false)}
+        title="Add a New Shop"
+        subtitle="Each shop has completely isolated money accounts, stock, customers, and reports."
+      >
+        <form onSubmit={handleCreateNewShop} className="space-y-4">
+          <div>
+            <label className="label-text">Shop / Business Name</label>
+            <input
+              type="text"
+              required
+              value={shopName}
+              onChange={(e) => setShopName(e.target.value)}
+              placeholder="e.g. Westlands Corner Minimart"
+              className="input-field"
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label-text">Location</label>
+              <input
+                type="text"
+                value={shopLocation}
+                onChange={(e) => setShopLocation(e.target.value)}
+                className="input-field"
+              />
+            </div>
+            <div>
+              <label className="label-text">Currency</label>
+              <select value={shopCurrency} onChange={(e) => setShopCurrency(e.target.value)} className="input-field">
+                <option value="KES">KES — Kenyan Shilling</option>
+                <option value="UGX">UGX — Ugandan Shilling</option>
+                <option value="TZS">TZS — Tanzanian Shilling</option>
+                <option value="RWF">RWF — Rwandan Franc</option>
+                <option value="USD">USD — US Dollar</option>
+              </select>
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setNewShopOpen(false)} className="btn-secondary">
+              Cancel
+            </button>
+            <button type="submit" disabled={creatingShop} className="btn-primary">
+              {creatingShop ? "Creating..." : "Create Shop"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}
