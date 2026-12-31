@@ -530,3 +530,65 @@ export default function TransactionsPage() {
         </div>
       )}
 
+      {/* Controlled Reversal Modal */}
+      <Modal
+        open={!!reverseTarget}
+        onClose={() => setReverseTarget(null)}
+        title="Reverse Recorded Transaction"
+        subtitle="Posted financial records are never silently deleted. Reversing posts an exact equal-and-opposite entry and restores balances and stock."
+      >
+        {reverseTarget && (
+          <form onSubmit={handleReverse} className="space-y-4">
+            <div className="rounded-xl bg-stone-50 p-4 text-sm">
+              <div className="font-bold text-ink">{reverseTarget.description}</div>
+              <div className="mt-1 text-xs text-stone-600">
+                Reference: {reverseTarget.reference} · Amount: {formatMoney(reverseTarget.amount_minor, curr)}
+              </div>
+            </div>
+            <div>
+              <label className="label-text">Reason for Reversal (saved in audit log)</label>
+              <input
+                type="text"
+                required
+                minLength={3}
+                value={reverseReason}
+                onChange={(e) => setReverseReason(e.target.value)}
+                placeholder="e.g. Wrong amount entered, customer returned item..."
+                className="input-field"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setReverseTarget(null)} className="btn-secondary">Cancel</button>
+              <button type="submit" disabled={reversing} className="btn-danger">
+                {reversing ? "Reversing..." : "Confirm Reversal"}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Attach Receipt Modal */}
+      <Modal
+        open={!!attachTarget}
+        onClose={() => setAttachTarget(null)}
+        title="Attach Receipt or Photo"
+        subtitle="Upload a JPG, PNG, WebP, or PDF receipt (up to 5 MB)."
+      >
+        {attachTarget && (
+          <div className="space-y-4">
+            <div className="rounded-xl bg-stone-50 p-3 text-sm font-medium text-ink">
+              {attachTarget.description} ({formatMoney(attachTarget.amount_minor, curr)})
+            </div>
+            <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-stone-300 bg-paper px-6 py-8 text-center hover:border-forest">
+              <Upload className="h-6 w-6 text-forest" />
+              <span className="mt-2 text-sm font-bold text-ink">
+                {uploading ? "Uploading..." : "Click to choose a receipt file"}
+              </span>
+              <span className="mt-1 text-xs text-stone-500">JPG, PNG, WebP or PDF</span>
+              <input type="file" accept="image/*,application/pdf" className="hidden" onChange={handleReceiptUpload} disabled={uploading} />
+            </label>
+          </div>
+        )}
+      </Modal>
+
+      {/* Transaction Details & Double-Entry Breakdown Modal */}
