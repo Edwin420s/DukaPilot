@@ -35,3 +35,46 @@ class InMemoryRateLimiter:
 rate_limiter = InMemoryRateLimiter(max_requests=240, window_seconds=60)
 
 
+class RequestContextAndSecurityMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        req_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+        token = request_id_ctx.set(req_id)
+        start = time.perf_counter()
+
+        client_ip = request.client.host if request.client else "unknown"
+        path = request.url.path
+
+        # Stricter rate limit on auth mutation routes (exempt testclient if needed via higher cap)
+        if path.startswith("/api/v1/auth/") and request.method == "POST":
+            key = f"auth:{client_ip}:{path}"
+            if not rate_limiter.check(key, limit=60):
+                request_id_ctx.reset(token)
+                return JSONResponse(
+                    status_code=429,
+                    content={
+                        "detail": "Too many requests. Please wait a moment before trying again.",
+                        "request_id": req_id,
+                    },
+                )
+
+        response = await call_next(request)
+        duration_ms = round((time.perf_counter() - start) * 1000, 2)
+
+        response.headers["X-Request-ID"] = req_id
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
+        response.headers["X-Response-Time-Ms"] = str(duration_ms)
+
+        if not path.startswith("/health"):
+            logger.info(
+                "http_request method=%s path=%s status=%s duration_ms=%s",
+                request.method,
+                path,
+                response.status_code,
+                duration_ms,
+            )
+
+        request_id_ctx.reset(token)
+        return response
