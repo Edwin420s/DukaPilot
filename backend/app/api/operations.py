@@ -102,3 +102,108 @@ def add_mpesa_transaction(
     return record_mpesa_reference(db, business=biz, user_id=user.id, payload=payload)
 
 
+@router.post("/businesses/{business_id}/mpesa/transactions/{mpesa_tx_id}/verify")
+def verify_mpesa_transaction(
+    business_id: str,
+    mpesa_tx_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    require_permission(db, user, business_id, "mpesa.manage")
+    biz = db.get(Business, business_id)
+    return verify_mpesa_transaction_via_adapter(db, business=biz, user_id=user.id, mpesa_tx_id=mpesa_tx_id)
+
+
+@router.post("/mpesa/webhook")
+async def mpesa_webhook(
+    request: Request,
+    payload: MpesaWebhookIn,
+    x_mpesa_signature: str | None = Header(default=None, alias="X-Mpesa-Signature"),
+    db: Session = Depends(get_db),
+):
+    raw_bytes = await request.body()
+    if not verify_webhook_signature(raw_bytes, x_mpesa_signature or "", settings.mpesa_webhook_secret):
+        raise HTTPException(status_code=401, detail="Invalid M-Pesa webhook signature.")
+    return process_mpesa_provider_webhook(db, payload, payload.model_dump(mode="json"))
+
+
+@router.get("/businesses/{business_id}/notifications")
+def list_notifications(business_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    require_permission(db, user, business_id, "business.view")
+    rows = (
+        db.query(Notification)
+        .filter(
+            Notification.business_id == business_id,
+            (Notification.user_id.is_(None)) | (Notification.user_id == user.id),
+        )
+        .order_by(Notification.created_at.desc())
+        .limit(50)
+        .all()
+    )
+    unread = sum(1 for r in rows if not r.is_read)
+    return {
+        "unread_count": unread,
+        "providers": get_notification_providers_status(),
+        "items": [
+            {
+                "id": r.id,
+                "channel": r.channel,
+                "category": r.category,
+                "title": r.title,
+                "body": r.body,
+                "severity": r.severity,
+                "is_read": r.is_read,
+                "created_at": r.created_at.isoformat(),
+            }
+            for r in rows
+        ],
+    }
+
+
+@router.post("/businesses/{business_id}/notifications/{notif_id}/read")
+def mark_notification_read(
+    business_id: str,
+    notif_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    require_permission(db, user, business_id, "business.view")
+    n = db.query(Notification).filter_by(id=notif_id, business_id=business_id).first()
+    if not n:
+        raise HTTPException(status_code=404, detail="Notification not found.")
+    n.is_read = True
+    n.read_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"id": n.id, "is_read": True}
+
+
+@router.post("/businesses/{business_id}/notifications/read-all")
+def mark_all_notifications_read(business_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    require_permission(db, user, business_id, "business.view")
+    now = datetime.now(timezone.utc)
+    (
+        db.query(Notification)
+        .filter(
+            Notification.business_id == business_id,
+            Notification.is_read.is_(False),
+        )
+        .update({"is_read": True, "read_at": now})
+    )
+    db.commit()
+    return {"status": "ok"}
+
+
+@router.get("/businesses/{business_id}/notifications/preferences")
+def get_notification_prefs(business_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    require_permission(db, user, business_id, "business.view")
+    pref = get_or_create_preferences(db, business_id, user.id)
+    return {
+        "daily_summary_enabled": pref.daily_summary_enabled,
+        "low_stock_alerts": pref.low_stock_alerts,
+        "overdue_debt_alerts": pref.overdue_debt_alerts,
+        "supplier_due_alerts": pref.supplier_due_alerts,
+        "email_enabled": pref.email_enabled,
+        "sms_enabled": pref.sms_enabled,
+    }
+
+
