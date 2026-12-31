@@ -97,3 +97,160 @@ def apply_stock_change(
     return mv, total_cost
 
 
+def create_product(db: Session, *, business: Business, user_id: str, payload) -> dict:
+    product = Product(
+        business_id=business.id,
+        name=payload.name.strip(),
+        sku=payload.sku.strip(),
+        barcode=payload.barcode.strip(),
+        category=payload.category.strip() or "General",
+        unit=payload.unit.strip() or "pcs",
+        purchase_cost_minor=payload.purchase_cost_minor,
+        selling_price_minor=payload.selling_price_minor,
+        quantity_on_hand=0,
+        low_stock_threshold=payload.low_stock_threshold,
+    )
+    db.add(product)
+    db.flush()
+
+    if payload.quantity_on_hand > 0:
+        mv, total_cost = apply_stock_change(
+            db,
+            business=business,
+            product=product,
+            user_id=user_id,
+            movement_type="opening",
+            quantity_delta=payload.quantity_on_hand,
+            unit_cost_minor=payload.purchase_cost_minor,
+            notes="Initial opening stock",
+        )
+        if total_cost > 0:
+            inv_acc = get_system_account(db, business.id, "1200")
+            cap_acc = get_system_account(db, business.id, "3000")
+            post_balanced_entry(
+                db,
+                business_id=business.id,
+                user_id=user_id,
+                reference=f"INV-OPEN-{product.id[:8]}",
+                description=f"Opening stock for {product.name} ({payload.quantity_on_hand} {product.unit})",
+                currency=business.currency,
+                lines=[
+                    {"account_id": inv_acc.id, "debit_minor": total_cost, "credit_minor": 0, "memo": product.name},
+                    {"account_id": cap_acc.id, "debit_minor": 0, "credit_minor": total_cost, "memo": "Opening inventory equity"},
+                ],
+                source_type="opening_balance",
+                source_id=mv.id,
+                commit=False,
+            )
+
+    record_audit(
+        db,
+        business_id=business.id,
+        actor_user_id=user_id,
+        action="inventory.product.created",
+        resource_type="product",
+        resource_id=product.id,
+        detail=f"name={product.name}; qty={product.quantity_on_hand}",
+    )
+    db.commit()
+    db.refresh(product)
+    return serialize_product(product)
+
+
+def record_standalone_stock_movement(db: Session, *, business: Business, user_id: str, payload) -> dict:
+    product = (
+        db.query(Product)
+        .filter(Product.id == payload.product_id, Product.business_id == business.id)
+        .first()
+    )
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found.")
+
+    if payload.supplier_id:
+        sup = db.query(Supplier).filter_by(id=payload.supplier_id, business_id=business.id).first()
+        if not sup:
+            raise HTTPException(status_code=404, detail="Supplier not found.")
+
+    mtype = payload.movement_type
+    qty = payload.quantity
+    if mtype in ("sale", "damaged", "return_out"):
+        delta = -abs(qty)
+    elif mtype in ("purchase", "return_in"):
+        delta = abs(qty)
+    else:
+        delta = qty  # adjustment or transfer can be signed
+
+    if delta == 0:
+        raise HTTPException(status_code=422, detail="Quantity change cannot be zero.")
+
+    mv, total_cost = apply_stock_change(
+        db,
+        business=business,
+        product=product,
+        user_id=user_id,
+        movement_type=mtype,
+        quantity_delta=delta,
+        unit_cost_minor=payload.unit_cost_minor,
+        supplier_id=payload.supplier_id,
+        movement_date=payload.movement_date,
+        notes=payload.notes or f"Stock {mtype}",
+    )
+
+    if total_cost > 0:
+        inv_acc = get_system_account(db, business.id, "1200")
+        adj_acc = get_system_account(db, business.id, "5100")
+        if mtype == "purchase":
+            pay_acc_id = payload.payment_account_id or get_system_account(db, business.id, "1000").id
+            lines = [
+                {"account_id": inv_acc.id, "debit_minor": total_cost, "credit_minor": 0, "memo": f"Stock purchase: {product.name}"},
+                {"account_id": pay_acc_id, "debit_minor": 0, "credit_minor": total_cost, "memo": "Stock purchase payment"},
+            ]
+        elif delta < 0:
+            # Damaged / negative adjustment / return_out reduces inventory asset
+            lines = [
+                {"account_id": adj_acc.id, "debit_minor": total_cost, "credit_minor": 0, "memo": f"Stock {mtype}: {product.name}"},
+                {"account_id": inv_acc.id, "debit_minor": 0, "credit_minor": total_cost, "memo": product.name},
+            ]
+        else:
+            lines = [
+                {"account_id": inv_acc.id, "debit_minor": total_cost, "credit_minor": 0, "memo": f"Stock {mtype}: {product.name}"},
+                {"account_id": adj_acc.id, "debit_minor": 0, "credit_minor": total_cost, "memo": product.name},
+            ]
+        post_balanced_entry(
+            db,
+            business_id=business.id,
+            user_id=user_id,
+            reference=f"STK-{mv.id[:8]}",
+            description=f"Inventory {mtype}: {product.name} ({delta:+d} {product.unit})",
+            currency=business.currency,
+            lines=lines,
+            entry_date=mv.movement_date,
+            source_type="inventory_adjustment",
+            source_id=mv.id,
+            commit=False,
+        )
+
+    record_audit(
+        db,
+        business_id=business.id,
+        actor_user_id=user_id,
+        action="inventory.movement.recorded",
+        resource_type="stock_movement",
+        resource_id=mv.id,
+        detail=f"product={product.name}; type={mtype}; delta={delta}; balance_after={mv.balance_after}",
+    )
+    db.commit()
+    return {
+        "id": mv.id,
+        "product_id": product.id,
+        "product_name": product.name,
+        "movement_type": mv.movement_type,
+        "quantity_delta": mv.quantity_delta,
+        "unit_cost_minor": mv.unit_cost_minor,
+        "total_cost_minor": mv.total_cost_minor,
+        "balance_after": mv.balance_after,
+        "movement_date": mv.movement_date.isoformat(),
+        "notes": mv.notes,
+    }
+
+
