@@ -307,12 +307,15 @@ def refresh_and_list_recommendations(db: Session, business: Business) -> list[di
 
 
 def _build_grounded_context(db: Session, business: Business) -> dict:
+    from app.services.ml_forecasting_service import compute_shop_intelligence_story
+
     overview = get_dashboard_overview(db, business)
     profit = get_profitability_analytics(db, business)
     credit = get_credit_risk_analytics(db, business)
     trends = get_cash_flow_trends(db, business, days=14)
     inv = get_inventory_summary(db, business.id)
     recs = refresh_and_list_recommendations(db, business)
+    ml_story = compute_shop_intelligence_story(db, business, language="en", horizon_days=14)
     return {
         "business_name": business.name,
         "currency": business.currency,
@@ -321,6 +324,17 @@ def _build_grounded_context(db: Session, business: Business) -> dict:
         "financial_overview": overview["financial_overview"],
         "performance_overview": overview["performance_overview"],
         "working_capital": overview["working_capital"],
+        "shop_health": ml_story["health"],
+        "cash_forecast_14d": {
+            "projected_end_cash_minor": ml_story["cash_forecast"]["projected_end_cash_minor"],
+            "lowest_projected_cash_minor": ml_story["cash_forecast"]["lowest_projected_cash_minor"],
+            "lowest_cash_date": ml_story["cash_forecast"]["lowest_cash_date"],
+            "verdict": ml_story["cash_forecast"]["verdict"],
+            "headline": ml_story["cash_forecast"]["headline"],
+        },
+        "urgent_stockouts": ml_story["product_intelligence"]["urgent_stockouts"][:5],
+        "customer_credit_scores": ml_story["customer_scores"][:5],
+        "anomalies": ml_story["anomalies"][:4],
         "top_expenses": profit["expense_breakdown"][:5],
         "top_products": profit["product_profitability"][:5],
         "credit_risk": {
@@ -478,6 +492,55 @@ def _answer_deterministically(question: str, ctx: dict, language: str = "en") ->
         evidence = [
             {"label": "Operating Expenses", "value": _fmt_money(perf["operating_expenses_minor"], curr)},
             {"label": "Personal Withdrawals", "value": _fmt_money(perf["personal_withdrawals_minor"], curr)},
+        ]
+
+    elif any(w in q for w in ("forecast", "predict", "next week", "future", "utabiri", "wiki ijayo", "runway")):
+        fc = ctx["cash_forecast_14d"]
+        if language == "sw":
+            answer = (
+                f"Utabiri wa pesa wa siku 14 zijazo kwa **{ctx['business_name']}**:\n"
+                f"• Pesa iliyopo sasa: **{_fmt_money(fin['closing_cash_minor'], curr)}**\n"
+                f"• Makadirio baada ya siku 14: **{_fmt_money(fc['projected_end_cash_minor'], curr)}**\n"
+                f"• Kiwango cha chini kinachotarajiwa: **{_fmt_money(fc['lowest_projected_cash_minor'], curr)}** ({fc['lowest_cash_date']})\n\n"
+                f"Muhtasari: {fc['headline']}"
+            )
+        else:
+            answer = (
+                f"14-day cash outlook for **{ctx['business_name']}**:\n"
+                f"• Current cash & M-Pesa: **{_fmt_money(fin['closing_cash_minor'], curr)}**\n"
+                f"• Projected cash in 14 days: **{_fmt_money(fc['projected_end_cash_minor'], curr)}**\n"
+                f"• Lowest projected point: **{_fmt_money(fc['lowest_projected_cash_minor'], curr)}** around {fc['lowest_cash_date']}\n\n"
+                f"{fc['headline']}"
+            )
+        evidence = [
+            {"label": "Current Cash", "value": _fmt_money(fin["closing_cash_minor"], curr)},
+            {"label": "14d Projected Cash", "value": _fmt_money(fc["projected_end_cash_minor"], curr)},
+            {"label": "Lowest Projected Point", "value": _fmt_money(fc["lowest_projected_cash_minor"], curr)},
+        ]
+
+    elif any(w in q for w in ("run out", "stockout", "velocity", "isha", "kuisha", "health", "score", "afya", "unusual", "anomaly")):
+        hl = ctx["shop_health"]
+        so_lines = "\n".join(
+            f"• {s['name']}: ~{s['predicted_days_until_stockout']} days left ({s['daily_velocity']} {s['unit']}/day) — reorder ~{s['recommended_reorder_qty']} {s['unit']}"
+            for s in ctx["urgent_stockouts"][:4]
+        ) or "• No products are projected to run out within the next 7 days."
+        anom_lines = "\n".join(f"• {a['title']}: {a['explanation']}" for a in ctx["anomalies"][:3]) or "• No unusual spending or cash variance anomalies detected."
+        if language == "sw":
+            answer = (
+                f"Alama ya afya ya duka lako ni **{hl['score']}/100 ({hl['rating']})**.\n\n"
+                f"Bidhaa zinazotabiriwa kuisha mapema:\n{so_lines}\n\n"
+                f"Mabadiliko yasiyo ya kawaida:\n{anom_lines}"
+            )
+        else:
+            answer = (
+                f"Your Shop Financial Health Score is **{hl['score']}/100 ({hl['rating']})**.\n\n"
+                f"Predicted near-term stockouts (by sales velocity):\n{so_lines}\n\n"
+                f"Unusual pattern signals:\n{anom_lines}"
+            )
+        evidence = [
+            {"label": "Shop Health Score", "value": f"{hl['score']}/100 ({hl['rating']})"},
+            {"label": "Urgent Stockout Alerts", "value": str(len(ctx["urgent_stockouts"]))},
+            {"label": "Active Anomaly Signals", "value": str(len(ctx["anomalies"]))},
         ]
 
     else:
