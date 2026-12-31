@@ -421,3 +421,85 @@ def get_profitability_analytics(
     }
 
 
+def get_credit_risk_analytics(db: Session, business: Business) -> dict:
+    today = datetime.now(timezone.utc).date()
+    rows = (
+        db.query(CreditSale, Customer)
+        .join(Customer, Customer.id == CreditSale.customer_id)
+        .filter(
+            CreditSale.business_id == business.id,
+            CreditSale.status.in_(["unpaid", "partial", "disputed"]),
+        )
+        .all()
+    )
+
+    aging = {"current": 0, "overdue_1_7": 0, "overdue_8_30": 0, "overdue_31_plus": 0}
+    by_customer: dict[str, dict] = {}
+    total_outstanding = 0
+
+    for cs, cust in rows:
+        bal = max(cs.total_minor - cs.paid_minor, 0)
+        if bal <= 0:
+            continue
+        total_outstanding += bal
+        days_overdue = (today - cs.due_date).days
+        if days_overdue <= 0:
+            aging["current"] += bal
+        elif days_overdue <= 7:
+            aging["overdue_1_7"] += bal
+        elif days_overdue <= 30:
+            aging["overdue_8_30"] += bal
+        else:
+            aging["overdue_31_plus"] += bal
+
+        c_rec = by_customer.setdefault(
+            cust.id,
+            {
+                "customer_id": cust.id,
+                "customer_name": cust.name,
+                "phone": cust.phone,
+                "outstanding_minor": 0,
+                "overdue_minor": 0,
+                "max_days_overdue": 0,
+                "open_invoices": 0,
+                "has_dispute": False,
+            },
+        )
+        c_rec["outstanding_minor"] += bal
+        c_rec["open_invoices"] += 1
+        if days_overdue > 0:
+            c_rec["overdue_minor"] += bal
+            c_rec["max_days_overdue"] = max(c_rec["max_days_overdue"], days_overdue)
+        if cs.status == "disputed":
+            c_rec["has_dispute"] = True
+
+    debtors = []
+    for c_rec in by_customer.values():
+        share = round((c_rec["outstanding_minor"] / total_outstanding) * 100, 1) if total_outstanding > 0 else 0.0
+        c_rec["share_of_receivables_pct"] = share
+        if c_rec["max_days_overdue"] > 14 or share >= 35:
+            c_rec["collection_priority"] = "high"
+            c_rec["explanation"] = (
+                f"Overdue by {c_rec['max_days_overdue']} day(s) and represents {share}% of all unpaid customer credit."
+                if c_rec["max_days_overdue"] > 0
+                else f"Large concentration: represents {share}% of all unpaid customer credit."
+            )
+        elif c_rec["max_days_overdue"] > 0:
+            c_rec["collection_priority"] = "medium"
+            c_rec["explanation"] = f"Payment is {c_rec['max_days_overdue']} day(s) past due date — send a friendly reminder."
+        else:
+            c_rec["collection_priority"] = "low"
+            c_rec["explanation"] = "Currently within agreed due date."
+        debtors.append(c_rec)
+
+    debtors.sort(key=lambda x: (x["overdue_minor"], x["outstanding_minor"]), reverse=True)
+
+    return {
+        "currency": business.currency,
+        "total_outstanding_minor": total_outstanding,
+        "total_overdue_minor": aging["overdue_1_7"] + aging["overdue_8_30"] + aging["overdue_31_plus"],
+        "aging_buckets_minor": aging,
+        "top_debtor_concentration_pct": debtors[0]["share_of_receivables_pct"] if debtors else 0.0,
+        "debtors": debtors,
+        "policy_note": "Credit risk indicators explain overdue balances and concentration to help prioritize follow-ups. They never automatically block or deny customers.",
+    }
