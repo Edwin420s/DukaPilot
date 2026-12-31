@@ -9,7 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from app.core.config import Settings, settings, validate_production_settings
 from app.core.database import clear_tenant_context, set_tenant_context
 from app.core.security import utcnow
-from app.models.entities import BillingInvoice, Business, Customer, MpesaTransaction, UserSession
+from app.models.entities import BillingInvoice, Business, Customer, MpesaTransaction, Subscription, UserSession
 
 
 def test_rls_migration_is_strictly_fail_closed_with_force_rls():
@@ -193,8 +193,12 @@ def test_live_postgres_fail_closed_rls_under_non_superuser_role():
         sys_db.flush()
         cust_a = Customer(business_id=biz_a.id, name="Alpha Customer", phone="+254700000010")
         cust_b = Customer(business_id=biz_b.id, name="Beta Customer", phone="+254700000020")
+        sub_b = Subscription(business_id=biz_b.id, plan_code="free", status="active")
+        sys_db.add(sub_b)
+        sys_db.flush()
         inv_b = BillingInvoice(
             business_id=biz_b.id,
+            subscription_id=sub_b.id,
             invoice_number="INV-PG-RLS-BETA-01",
             plan_code="growth",
             amount_minor=39900,
