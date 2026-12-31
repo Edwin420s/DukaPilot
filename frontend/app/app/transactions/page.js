@@ -231,3 +231,101 @@ export default function TransactionsPage() {
     }
   }
 
+  async function discardOfflineOp(opId) {
+    await removeOfflineOperation(opId);
+    await refreshPendingOps(activeBusinessId);
+    showToast("Removed local offline entry.");
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight text-ink">Shop Activity &amp; Transactions</h1>
+          <p className="text-sm text-stone-500">
+            Search your verified transaction history, attach receipts, reverse mistakes cleanly, or review offline drafts.
+          </p>
+        </div>
+        <button type="button" onClick={() => openQuickRecord("cash_sale")} className="btn-primary">
+          <Plus className="h-4 w-4" /> Record Activity
+        </button>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex rounded-xl border border-stone-200 bg-white p-1">
+          <button
+            type="button"
+            onClick={() => setTab("confirmed")}
+            className={`rounded-lg px-4 py-2 text-xs font-bold transition ${
+              tab === "confirmed" ? "bg-forest text-white" : "text-stone-600 hover:text-ink"
+            }`}
+          >
+            Confirmed Ledger ({total})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("offline")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold transition ${
+              tab === "offline" ? "bg-forest text-white" : "text-stone-600 hover:text-ink"
+            }`}
+          >
+            <WifiOff className="h-3.5 w-3.5" />
+            Offline Queue &amp; Drafts ({pendingOps.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("journal")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold transition ${
+              tab === "journal" ? "bg-forest text-white" : "text-stone-600 hover:text-ink"
+            }`}
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            Accounting Journal ({journalEntries.length})
+          </button>
+        </div>
+
+        {tab === "offline" && pendingOps.length > 0 && effectiveOnline && (
+          <button type="button" onClick={syncOfflineNow} disabled={syncing} className="btn-primary">
+            <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
+            {syncing ? "Syncing..." : "Sync Pending Entries Now"}
+          </button>
+        )}
+        {tab === "journal" && canPostJournal && (
+          <button type="button" onClick={openManualJournalModal} className="btn-primary">
+            <Plus className="h-4 w-4" /> Post Manual Journal Entry
+          </button>
+        )}
+      </div>
+
+      {tab === "confirmed" ? (
+        <div className="card p-5">
+          <div className="flex flex-wrap gap-3">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-stone-400" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search description, reference, or M-Pesa code..."
+                className="input-field pl-10"
+              />
+            </div>
+            <select
+              value={txTypeFilter}
+              onChange={(e) => setTxTypeFilter(e.target.value)}
+              className="input-field w-full sm:w-56"
+            >
+              <option value="">All Activity Types</option>
+              <option value="cash_sale">Cash / M-Pesa Sales</option>
+              <option value="credit_sale">Credit Sales</option>
+              <option value="customer_payment">Customer Repayments</option>
+              <option value="expense">Shop Expenses</option>
+              <option value="stock_purchase">Stock Purchases</option>
+              <option value="supplier_payment">Supplier Payments</option>
+              <option value="owner_withdrawal">Personal Withdrawals</option>
+              <option value="owner_contribution">Owner Deposits</option>
+              <option value="account_transfer">Account Transfers</option>
+            </select>
+          </div>
+
