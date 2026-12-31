@@ -121,7 +121,15 @@ def initiate_daraja_stk_push(
     if len(msisdn) != 12 or not msisdn.startswith("254"):
         raise HTTPException(status_code=422, detail="Enter a valid Kenyan M-Pesa phone number (e.g. +254712345678).")
 
-    amount_kes = max(1, round(amount_minor / 100))
+    if amount_minor < 100 or amount_minor % 100 != 0:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "M-Pesa STK Push only accepts exact whole-shilling amounts (at least KES 1, no fractional cents) "
+                "so the provider charge reconciles exactly with the ledger."
+            ),
+        )
+    amount_kes = amount_minor // 100
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
     raw_pwd = f"{settings.mpesa_shortcode}{settings.mpesa_passkey}{timestamp}".encode("utf-8")
     password_b64 = base64.b64encode(raw_pwd).decode("utf-8")

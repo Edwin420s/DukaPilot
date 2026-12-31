@@ -11,6 +11,8 @@ _PII_PATTERNS = [
     (re.compile(r'("token"\s*:\s*)"[^"]*"', re.IGNORECASE), r'\1"[REDACTED]"'),
     (re.compile(r'("secret"\s*:\s*)"[^"]*"', re.IGNORECASE), r'\1"[REDACTED]"'),
     (re.compile(r'Bearer\s+[A-Za-z0-9\-._~+/]+=*', re.IGNORECASE), "Bearer [REDACTED]"),
+    (re.compile(r'([?&](?:token|callback_token|secret|api_key)=)[^&\s"\'<>]+', re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r'(X-Callback-Token\s*[:=]\s*)[^\s"\'<>]+', re.IGNORECASE), r"\1[REDACTED]"),
 ]
 
 

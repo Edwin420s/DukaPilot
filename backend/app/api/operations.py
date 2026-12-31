@@ -163,16 +163,24 @@ async def mpesa_daraja_native_callback(
     request: Request,
     token: str | None = Query(default=None),
     x_callback_token: str | None = Header(default=None, alias="X-Callback-Token"),
+    authorization: str | None = Header(default=None, alias="Authorization"),
     db: Session = Depends(get_db),
 ):
-    """Direct Safaricom Daraja ResultURL callback authenticated by private callback token, IP allowlist, and ConversationID."""
+    """Direct Safaricom Daraja ResultURL callback authenticated by callback secret header/token, IP allowlist, and ConversationID.
+
+    Prefer passing `Authorization: Bearer <token>` or `X-Callback-Token` via TLS edge/relay where possible;
+    query `?token=` is supported for direct Daraja ResultURL delivery and must be scrubbed from reverse-proxy logs.
+    """
     _enforce_mpesa_ip_allowlist(request)
     if not settings.mpesa_callback_token:
         raise HTTPException(
             status_code=503,
             detail="MPESA_CALLBACK_TOKEN is not configured; native Daraja callback endpoint is closed.",
         )
-    supplied = (token or x_callback_token or "").strip()
+    bearer_tok = ""
+    if authorization and authorization.lower().startswith("bearer "):
+        bearer_tok = authorization[7:].strip()
+    supplied = (bearer_tok or x_callback_token or token or "").strip()
     if not supplied or not hmac.compare_digest(supplied, settings.mpesa_callback_token):
         raise HTTPException(status_code=401, detail="Invalid Daraja callback authentication token.")
     raw_body = await request.json()
