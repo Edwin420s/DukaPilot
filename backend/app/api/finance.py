@@ -292,3 +292,94 @@ def list_journal_entries(business_id: str, db: Session = Depends(get_db), user: 
     ]
 
 
+@router.post("/businesses/{business_id}/journal-entries/{entry_id}/reverse")
+def reverse_entry(
+    business_id: str,
+    entry_id: str,
+    payload: ReverseIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    require_permission(db, user, business_id, "journal.post")
+    rev = reverse_journal_entry(db, business_id=business_id, user_id=user.id, entry_id=entry_id, reason=payload.reason)
+    return {"reversal_entry_id": rev.id, "reference": rev.reference, "status": rev.status}
+
+
+@router.post("/businesses/{business_id}/reconciliations", status_code=201)
+def create_reconciliation(
+    business_id: str,
+    payload: ReconciliationStartIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    require_permission(db, user, business_id, "reconciliation.manage")
+    biz = db.get(Business, business_id)
+    return start_reconciliation(
+        db,
+        business=biz,
+        user_id=user.id,
+        account_id=payload.account_id,
+        counted_balance_minor=payload.counted_balance_minor,
+        reconciliation_date=payload.reconciliation_date,
+        notes=payload.notes,
+    )
+
+
+@router.get("/businesses/{business_id}/reconciliations")
+def list_reconciliations(business_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    require_permission(db, user, business_id, "accounts.view")
+    rows = (
+        db.query(Reconciliation)
+        .filter_by(business_id=business_id)
+        .order_by(Reconciliation.reconciliation_date.desc(), Reconciliation.created_at.desc())
+        .limit(50)
+        .all()
+    )
+    return [serialize_reconciliation(db, r) for r in rows]
+
+
+@router.post("/businesses/{business_id}/reconciliations/{reconciliation_id}/complete")
+def finish_reconciliation(
+    business_id: str,
+    reconciliation_id: str,
+    payload: ReconciliationCompleteIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    require_permission(db, user, business_id, "reconciliation.manage")
+    biz = db.get(Business, business_id)
+    return complete_reconciliation(
+        db,
+        business=biz,
+        user_id=user.id,
+        reconciliation_id=reconciliation_id,
+        notes=payload.notes,
+        post_adjustment=payload.post_adjustment,
+    )
+
+
+@router.post("/businesses/{business_id}/attachments", status_code=201)
+async def upload_attachment(
+    business_id: str,
+    file: UploadFile = File(...),
+    transaction_id: str | None = Form(default=None),
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    require_permission(db, user, business_id, "transactions.create")
+    biz = db.get(Business, business_id)
+    return await save_receipt_attachment(db, business=biz, user_id=user.id, file=file, transaction_id=transaction_id)
+
+
+@router.get("/attachments/{attachment_id}/download")
+def download_attachment(attachment_id: str, token: str = Query(...), db: Session = Depends(get_db)):
+    claims = verify_signed_download_token(token)
+    if claims.get("rid") != attachment_id:
+        raise HTTPException(status_code=403, detail="Invalid download token.")
+    att = db.query(Attachment).filter_by(id=attachment_id, business_id=claims.get("bid")).first()
+    if not att:
+        raise HTTPException(status_code=404, detail="Receipt file not found.")
+    full_path = settings.storage_path / att.storage_key
+    if not full_path.exists():
+        raise HTTPException(status_code=404, detail="Stored file not available.")
+    return FileResponse(path=str(full_path), media_type=att.content_type, filename=att.filename)
