@@ -1,10 +1,14 @@
-from contextlib import contextmanager
+import json
 
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.core.config import settings
 
+# API / tenant-scoped engine ONLY.
+# In PostgreSQL production, DATABASE_URL connects strictly as `dukapilot_app` (NOSUPERUSER NOBYPASSRLS).
+# Privileged worker database access is structurally isolated in `app/workers/system_db.py`
+# and never constructed inside `app/core/database.py` or exposed to API routes.
 is_sqlite = settings.database_url.startswith("sqlite")
 connect_args = {"check_same_thread": False} if is_sqlite else {}
 engine = create_engine(
@@ -13,21 +17,6 @@ engine = create_engine(
     pool_pre_ping=True,
     connect_args=connect_args,
 )
-
-# Dedicated privileged engine for narrowly scoped system jobs (admin analytics, demo seeding, Celery outbox).
-# In PostgreSQL production, SYSTEM_DATABASE_URL connects as a separately controlled role (dukapilot_system)
-# while DATABASE_URL connects as dukapilot_app (NOSUPERUSER NOBYPASSRLS) with zero RLS bypass capability.
-_system_url = settings.system_database_url or settings.database_url
-_system_is_sqlite = _system_url.startswith("sqlite")
-if _system_url == settings.database_url:
-    system_engine = engine
-else:
-    system_engine = create_engine(
-        _system_url,
-        future=True,
-        pool_pre_ping=True,
-        connect_args={"check_same_thread": False} if _system_is_sqlite else {},
-    )
 
 if is_sqlite:
     @event.listens_for(engine, "connect")
@@ -39,13 +28,6 @@ if is_sqlite:
 
 SessionLocal = sessionmaker(
     bind=engine,
-    autoflush=False,
-    autocommit=False,
-    expire_on_commit=False,
-)
-
-SystemSessionLocal = sessionmaker(
-    bind=system_engine,
     autoflush=False,
     autocommit=False,
     expire_on_commit=False,
@@ -96,7 +78,7 @@ def clear_tenant_context(db: Session) -> None:
 
 
 def resolve_billing_invoice_business_id(db: Session, invoice_number: str) -> str | None:
-    """Narrowly resolves ONLY the owning business_id for an invoice via PostgreSQL SECURITY DEFINER function."""
+    """Narrowly resolves ONLY the owning business_id for an invoice number via SECURITY DEFINER function."""
     bind = db.get_bind()
     if bind is not None and bind.dialect.name == "postgresql":
         return db.execute(
@@ -106,6 +88,20 @@ def resolve_billing_invoice_business_id(db: Session, invoice_number: str) -> str
     from app.models.entities import BillingInvoice
 
     row = db.query(BillingInvoice.business_id).filter_by(invoice_number=invoice_number).first()
+    return row[0] if row else None
+
+
+def resolve_billing_invoice_business_id_by_id(db: Session, invoice_id: str) -> str | None:
+    """Narrowly resolves ONLY the owning business_id for an invoice UUID via SECURITY DEFINER function."""
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        return db.execute(
+            text("SELECT dukapilot_resolve_billing_invoice_business_by_id(:iid)"),
+            {"iid": invoice_id},
+        ).scalar()
+    from app.models.entities import BillingInvoice
+
+    row = db.query(BillingInvoice.business_id).filter_by(id=invoice_id).first()
     return row[0] if row else None
 
 
@@ -130,23 +126,15 @@ def resolve_mpesa_conversation_business_id(db: Session, conversation_id: str) ->
     return row[0] if row else None
 
 
-@contextmanager
-def get_system_session(existing_db: Session | None = None):
-    """Provides a privileged DB session backed by SYSTEM_DATABASE_URL (separate BYPASSRLS role on PostgreSQL).
-
-    When running on SQLite or when SYSTEM_DATABASE_URL is not separately configured and an existing
-    session is provided (e.g. local dev/tests), reuses existing_db cleanly.
-    """
-    if existing_db is not None and (
-        not settings.system_database_url or settings.system_database_url == settings.database_url
-    ):
-        yield existing_db
-        return
-    sys_db = SystemSessionLocal()
-    try:
-        yield sys_db
-    finally:
-        sys_db.close()
+def fetch_platform_admin_metrics(db: Session) -> dict | None:
+    """On PostgreSQL, reads strictly operational aggregate counts (zero ledger/customer data) via SECURITY DEFINER."""
+    bind = db.get_bind()
+    if bind is None or bind.dialect.name != "postgresql":
+        return None
+    raw = db.execute(text("SELECT dukapilot_platform_admin_metrics()")).scalar()
+    if isinstance(raw, str):
+        return json.loads(raw)
+    return raw if isinstance(raw, dict) else {}
 
 
 def get_db():

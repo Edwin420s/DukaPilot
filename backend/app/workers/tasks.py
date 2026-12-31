@@ -1,15 +1,16 @@
-from app.core.database import SessionLocal, get_system_session, set_tenant_context
+from app.core.database import SessionLocal, set_tenant_context
 from app.core.logging import logger
 from app.models.entities import Business
 from app.services.intelligence_service import refresh_and_list_recommendations
 from app.services.outbox_service import process_pending_outbox
 from app.workers.celery_app import celery_app
+from app.workers.system_db import get_worker_system_session
 
 
 @celery_app.task(name="app.workers.tasks.process_outbox_events")
 def process_outbox_events() -> dict:
     """Dispatches pending transactional outbox events via real delivery handlers with retries & dead-lettering."""
-    with get_system_session() as sys_db:
+    with get_worker_system_session() as sys_db:
         try:
             return process_pending_outbox(sys_db)
         except Exception as exc:
@@ -22,7 +23,7 @@ def process_outbox_events() -> dict:
 def refresh_all_business_insights() -> dict:
     """Refreshes deterministic recommendations and actionable alerts across active businesses."""
     refreshed = 0
-    with get_system_session() as sys_db:
+    with get_worker_system_session() as sys_db:
         biz_ids = [row[0] for row in sys_db.query(Business.id).all()]
     for bid in biz_ids:
         db = SessionLocal()
