@@ -242,3 +242,118 @@ def record_business_transaction(
             {"account_id": pay_acc.id, "debit_minor": 0, "credit_minor": amount, "memo": f"Supplier payment: {supplier.name}"},
         ])
 
+    elif tx_type == "expense":
+        pay_acc = _resolve_payment_account(db, business.id, payload.account_id, payload.payment_method)
+        used_account_id = pay_acc.id
+        exp_cat = None
+        if payload.expense_category_id:
+            exp_cat = (
+                db.query(ExpenseCategory)
+                .filter(ExpenseCategory.id == payload.expense_category_id, ExpenseCategory.business_id == business.id)
+                .first()
+            )
+            if not exp_cat:
+                raise HTTPException(status_code=404, detail="Expense category not found.")
+        else:
+            exp_cat = (
+                db.query(ExpenseCategory)
+                .filter_by(business_id=business.id, name="Other operating expenses")
+                .first()
+            )
+        exp_acc_id = exp_cat.account_id if exp_cat else get_system_account(db, business.id, "6100").id
+        exp_cat_id = exp_cat.id if exp_cat else None
+        lines.extend([
+            {"account_id": exp_acc_id, "debit_minor": amount, "credit_minor": 0, "memo": description},
+            {"account_id": pay_acc.id, "debit_minor": 0, "credit_minor": amount, "memo": description},
+        ])
+
+    elif tx_type == "owner_withdrawal":
+        # CRITICAL ACCOUNTING RULE: Personal withdrawals are Owner Drawings (3100), NEVER operating expenses!
+        pay_acc = _resolve_payment_account(db, business.id, payload.account_id, payload.payment_method)
+        drawings_acc = get_system_account(db, business.id, "3100")
+        used_account_id = pay_acc.id
+        lines.extend([
+            {"account_id": drawings_acc.id, "debit_minor": amount, "credit_minor": 0, "memo": description},
+            {"account_id": pay_acc.id, "debit_minor": 0, "credit_minor": amount, "memo": description},
+        ])
+
+    elif tx_type == "owner_contribution":
+        # CRITICAL ACCOUNTING RULE: Owner contributions are Owner Capital (3000), NEVER revenue!
+        pay_acc = _resolve_payment_account(db, business.id, payload.account_id, payload.payment_method)
+        capital_acc = get_system_account(db, business.id, "3000")
+        used_account_id = pay_acc.id
+        lines.extend([
+            {"account_id": pay_acc.id, "debit_minor": amount, "credit_minor": 0, "memo": description},
+            {"account_id": capital_acc.id, "debit_minor": 0, "credit_minor": amount, "memo": description},
+        ])
+
+    elif tx_type == "account_transfer":
+        src_acc = _resolve_payment_account(db, business.id, payload.account_id, payload.payment_method)
+        if not payload.counter_account_id:
+            raise HTTPException(status_code=422, detail="Please choose the destination account for this transfer.")
+        dst_acc = (
+            db.query(FinancialAccount)
+            .filter(FinancialAccount.id == payload.counter_account_id, FinancialAccount.business_id == business.id)
+            .first()
+        )
+        if not dst_acc:
+            raise HTTPException(status_code=404, detail="Destination account not found.")
+        if src_acc.id == dst_acc.id:
+            raise HTTPException(status_code=422, detail="Source and destination accounts must be different.")
+        used_account_id = src_acc.id
+        counter_account_id = dst_acc.id
+        lines.extend([
+            {"account_id": dst_acc.id, "debit_minor": amount, "credit_minor": 0, "memo": f"Transfer from {src_acc.name}"},
+            {"account_id": src_acc.id, "debit_minor": 0, "credit_minor": amount, "memo": f"Transfer to {dst_acc.name}"},
+        ])
+
+    elif tx_type == "other_income":
+        pay_acc = _resolve_payment_account(db, business.id, payload.account_id, payload.payment_method)
+        other_inc = get_system_account(db, business.id, "4100")
+        used_account_id = pay_acc.id
+        lines.extend([
+            {"account_id": pay_acc.id, "debit_minor": amount, "credit_minor": 0, "memo": description},
+            {"account_id": other_inc.id, "debit_minor": 0, "credit_minor": amount, "memo": description},
+        ])
+
+    # If this sale involves tracked inventory, compute COGS and append COGS/Inventory lines atomically
+    cogs_cost_minor = 0
+    if stock_delta_pending and product:
+        mtype, delta, u_cost = stock_delta_pending
+        if mtype == "sale":
+            # Verify stock availability before posting journal
+            if product.quantity_on_hand + delta < 0 and not business.allow_negative_stock:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Not enough stock for '{product.name}'. Only {product.quantity_on_hand} {product.unit} left.",
+                )
+            cogs_cost_minor = abs(delta) * (u_cost or 0)
+            if cogs_cost_minor > 0:
+                cogs_acc = get_system_account(db, business.id, "5000")
+                inv_acc = get_system_account(db, business.id, "1200")
+                lines.extend([
+                    {"account_id": cogs_acc.id, "debit_minor": cogs_cost_minor, "credit_minor": 0, "memo": f"COGS: {product.name}"},
+                    {"account_id": inv_acc.id, "debit_minor": 0, "credit_minor": cogs_cost_minor, "memo": f"Stock sold: {product.name}"},
+                ])
+
+    entry = post_balanced_entry(
+        db,
+        business_id=business.id,
+        user_id=user_id,
+        reference=ref,
+        description=description,
+        currency=business.currency,
+        lines=lines,
+        entry_date=eff_date,
+        source_type="transaction",
+        commit=False,
+    )
+
+    # Determine verification status cleanly (M-Pesa manual refs are NEVER falsely marked provider_verified!)
+    ver_status = payload.verification_status
+    if not ver_status:
+        if payload.payment_method == "mpesa" and payload.mpesa_reference:
+            ver_status = "manually_recorded"
+        else:
+            ver_status = "confirmed"
+
