@@ -1,4 +1,4 @@
-"""Fail-closed PostgreSQL Row-Level Security (RLS) policies for strict tenant isolation."""
+"""Fail-closed PostgreSQL Row-Level Security (RLS) policies with ZERO session-variable bypass escape hatch."""
 
 from alembic import op
 
@@ -39,13 +39,10 @@ TENANT_TABLES = [
 
 
 def _fail_closed_predicate() -> str:
-    """Strictly fail-closed tenant predicate: empty or missing app.current_business_id DENIES all rows."""
+    """Strictly fail-closed tenant predicate: no GUC bypass flag exists; empty/missing context denies all rows."""
     return """(
-        current_setting('app.bypass_rls', true) = 'true'
-        OR (
-            NULLIF(current_setting('app.current_business_id', true), '') IS NOT NULL
-            AND business_id = current_setting('app.current_business_id', true)
-        )
+        NULLIF(current_setting('app.current_business_id', true), '') IS NOT NULL
+        AND business_id = current_setting('app.current_business_id', true)
     )"""
 
 
@@ -59,37 +56,22 @@ def upgrade():
         op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY;")
         op.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY;")
         op.execute(f"DROP POLICY IF EXISTS {table}_tenant_isolation ON {table};")
-        op.execute(
-            f"""
-            CREATE POLICY {table}_tenant_isolation ON {table}
-            AS RESTRICTIVE
-            FOR ALL
-            USING {predicate}
-            WITH CHECK {predicate};
-            """
-        )
-        # Ensure at least one permissive policy grants access when predicate holds
         op.execute(f"DROP POLICY IF EXISTS {table}_tenant_allow ON {table};")
         op.execute(
             f"""
-            CREATE POLICY {table}_tenant_allow ON {table}
-            AS PERMISSIVE
+            CREATE POLICY {table}_tenant_isolation ON {table}
             FOR ALL
             USING {predicate}
             WITH CHECK {predicate};
             """
         )
 
-    # Also enforce fail-closed RLS on journal_lines via parent journal_entries.business_id
     jl_predicate = """(
-        current_setting('app.bypass_rls', true) = 'true'
-        OR (
-            NULLIF(current_setting('app.current_business_id', true), '') IS NOT NULL
-            AND EXISTS (
-                SELECT 1 FROM journal_entries je
-                WHERE je.id = journal_lines.entry_id
-                  AND je.business_id = current_setting('app.current_business_id', true)
-            )
+        NULLIF(current_setting('app.current_business_id', true), '') IS NOT NULL
+        AND EXISTS (
+            SELECT 1 FROM journal_entries je
+            WHERE je.id = journal_lines.entry_id
+              AND je.business_id = current_setting('app.current_business_id', true)
         )
     )"""
     op.execute("ALTER TABLE journal_lines ENABLE ROW LEVEL SECURITY;")
