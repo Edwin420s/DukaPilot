@@ -327,3 +327,142 @@ export default function AppShell({ children }) {
           </div>
 
           <div className="flex items-center gap-2">
+            {/* Offline & Sync Status Control */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setSyncMenuOpen((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                  !effectiveOnline
+                    ? "border-amber-300 bg-amber-50 text-amber-900"
+                    : pendingCount > 0
+                    ? "border-amber-300 bg-amber-50 text-amber-900"
+                    : "border-emerald-200 bg-emerald-50/70 text-emerald-800"
+                }`}
+              >
+                {effectiveOnline ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
+                <span className="hidden sm:inline">
+                  {!effectiveOnline
+                    ? t("status.offline")
+                    : pendingCount > 0
+                    ? `${pendingCount} ${t("status.pendingSync")}`
+                    : t("status.online")}
+                </span>
+                {pendingCount > 0 && (
+                  <span className="rounded-full bg-amber-600 px-1.5 py-0.2 text-[10px] font-bold text-white">
+                    {pendingCount}
+                  </span>
+                )}
+              </button>
+
+              {syncMenuOpen && (
+                <div className="absolute right-0 mt-2 w-72 rounded-2xl border border-stone-200 bg-white p-4 shadow-soft z-50">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wide text-stone-500">Connection & Sync</span>
+                    <button type="button" onClick={() => setSyncMenuOpen(false)} className="text-stone-400 hover:text-ink">
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <p className="mt-2 text-xs leading-relaxed text-stone-600">
+                    {effectiveOnline
+                      ? "Connected. Transactions post directly to your ledger and are cached locally."
+                      : "Offline mode active. New entries are saved on this device as Pending Sync until connection returns."}
+                  </p>
+                  <div className="mt-3 flex items-center justify-between rounded-xl bg-stone-50 px-3 py-2">
+                    <span className="text-xs font-semibold text-stone-700">Simulate Offline Mode</span>
+                    <button
+                      type="button"
+                      onClick={() => setSimulateOffline((v) => !v)}
+                      className={`h-6 w-11 rounded-full transition ${simulateOffline ? "bg-amber-600" : "bg-stone-300"} p-0.5`}
+                    >
+                      <span
+                        className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                          simulateOffline ? "translate-x-5" : "translate-x-0"
+                        }`}
+                      />
+                    </button>
+                  </div>
+                  {pendingCount > 0 && effectiveOnline && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        syncOfflineNow();
+                        setSyncMenuOpen(false);
+                      }}
+                      disabled={syncing}
+                      className="btn-primary mt-3 w-full text-xs"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
+                      {syncing ? "Syncing..." : `${t("actions.syncNow")} (${pendingCount})`}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Language Switcher EN / SW */}
+            <button
+              type="button"
+              onClick={() => setLang(lang === "en" ? "sw" : "en")}
+              className="inline-flex items-center gap-1 rounded-xl border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-bold text-stone-700 hover:bg-stone-50"
+              title="Switch English / Kiswahili"
+            >
+              <Globe className="h-3.5 w-3.5 text-forest" />
+              <span>{lang === "en" ? "EN" : "SW"}</span>
+            </button>
+
+            {/* Primary Record Action */}
+            {activeBusiness && activeBusiness.role !== "viewer" && (
+              <button type="button" onClick={() => openQuickRecord("cash_sale")} className="btn-primary">
+                <Plus className="h-4 w-4" />
+                <span>{t("actions.record")}</span>
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* Clearly Labelled Demo Banner */}
+        {activeBusiness?.is_demo && (
+          <div className="no-print border-b border-emerald-200/80 bg-forest-soft px-4 py-2 text-xs text-forest sm:px-6">
+            <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2">
+              <span className="font-medium">{t("dashboard.demoNotice")}</span>
+              <div className="flex items-center gap-4">
+                <button
+                  type="button"
+                  onClick={handleResetDemo}
+                  disabled={resettingDemo}
+                  className="inline-flex items-center gap-1 font-bold hover:text-forest-dark disabled:opacity-60"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${resettingDemo ? "animate-spin" : ""}`} />
+                  {resettingDemo ? "Resetting Demo..." : "Reset Demo Data"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewShopOpen(true)}
+                  className="font-bold underline underline-offset-2 hover:text-forest-dark"
+                >
+                  + Create Your Own Real Shop
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Toast Notification */}
+        {toast && (
+          <div className="no-print fixed bottom-20 right-4 z-50 max-w-sm lg:bottom-6">
+            <div
+              className={`flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-sm font-medium shadow-soft ${
+                toast.tone === "error"
+                  ? "border-red-200 bg-red-50 text-red-800"
+                  : toast.tone === "warning"
+                  ? "border-amber-200 bg-amber-50 text-amber-900"
+                  : "border-emerald-200 bg-emerald-50 text-emerald-900"
+              }`}
+            >
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>{toast.message}</span>
+            </div>
+          </div>
+        )}
+
