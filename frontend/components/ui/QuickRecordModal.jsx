@@ -293,3 +293,94 @@ export default function QuickRecordModal() {
           </div>
         </div>
 
+        {/* Optional Product Selector for Sales & Stock Purchases */}
+        {["cash_sale", "credit_sale", "stock_purchase"].includes(txType) && (
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div className="sm:col-span-2">
+              <label className="label-text">Product (optional — auto-updates stock)</label>
+              <select value={productId} onChange={(e) => setProductId(e.target.value)} className="input-field">
+                <option value="">General amount (no specific item)</option>
+                {products.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.quantity_on_hand} {p.unit} in stock — {formatMoney(p.selling_price_minor, currency)})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="label-text">Quantity</label>
+              <input
+                type="number"
+                min="1"
+                value={quantity}
+                onChange={(e) => setQuantity(e.target.value)}
+                disabled={!productId}
+                className="input-field tabular-nums"
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Customer selector for Credit Sale & Repayment */}
+        {["credit_sale", "customer_payment"].includes(txType) && (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label-text">Customer</label>
+              <select required value={customerId} onChange={(e) => setCustomerId(e.target.value)} className="input-field">
+                <option value="">Select customer...</option>
+                {customers.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} {c.outstanding_balance_minor > 0 ? `(Owes ${formatMoney(c.outstanding_balance_minor, currency)})` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {txType === "credit_sale" && (
+              <div>
+                <label className="label-text">Agreed Due Date</label>
+                <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="input-field" required />
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Supplier selector for Stock Purchase / Supplier Payment */}
+        {["stock_purchase", "supplier_payment"].includes(txType) && (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label-text">Supplier {txType === "stock_purchase" && paymentMethod !== "credit" ? "(optional)" : ""}</label>
+              <select
+                required={txType === "supplier_payment" || paymentMethod === "credit"}
+                value={supplierId}
+                onChange={(e) => setSupplierId(e.target.value)}
+                className="input-field"
+              >
+                <option value="">Select supplier...</option>
+                {suppliers.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} {s.outstanding_payable_minor > 0 ? `(Owed ${formatMoney(s.outstanding_payable_minor, currency)})` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {txType === "stock_purchase" && paymentMethod === "credit" && (
+              <div>
+                <label className="label-text">Supplier Bill Due Date</label>
+                <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="input-field" required />
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Expense Category */}
+        {txType === "expense" && (
+          <div>
+            <label className="label-text">Expense Category</label>
+            <select value={expenseCategoryId} onChange={(e) => setExpenseCategoryId(e.target.value)} className="input-field">
+              {expCats.map((cat) => (
+                <option key={cat.id} value={cat.id}>{cat.name}</option>
+              ))}
+            </select>
+          </div>
+        )}
+
