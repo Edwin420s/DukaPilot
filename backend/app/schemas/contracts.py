@@ -102,3 +102,108 @@ class AccountingPeriodIn(BaseModel):
 # FINANCE, ACCOUNTS, LEDGER & TRANSACTIONS
 # ============================================================================
 
+class AccountIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    account_type: Literal["cash", "mobile_money", "bank", "clearing", "other"] = "cash"
+    provider_name: str = Field(default="", max_length=80)
+    account_ref: str = Field(default="", max_length=80)
+    opening_balance_minor: int = Field(default=0, ge=0)
+
+
+class OpeningBalanceItem(BaseModel):
+    account_id: str
+    amount_minor: int = Field(ge=0)
+
+
+class OpeningBalancesIn(BaseModel):
+    as_of_date: date | None = None
+    balances: list[OpeningBalanceItem] = Field(min_length=1)
+
+
+class JournalLineIn(BaseModel):
+    account_id: str
+    debit_minor: int = Field(default=0, ge=0)
+    credit_minor: int = Field(default=0, ge=0)
+    memo: str = Field(default="", max_length=255)
+
+
+class JournalEntryIn(BaseModel):
+    reference: str = Field(min_length=1, max_length=80)
+    description: str = Field(min_length=2, max_length=500)
+    entry_date: date | None = None
+    currency: str = Field(default="KES", min_length=3, max_length=3)
+    lines: list[JournalLineIn] = Field(min_length=2, max_length=30)
+
+
+class ReverseIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=400)
+
+
+class TransactionIn(BaseModel):
+    tx_type: Literal[
+        "cash_sale",
+        "credit_sale",
+        "customer_payment",
+        "stock_purchase",
+        "supplier_payment",
+        "expense",
+        "owner_withdrawal",
+        "owner_contribution",
+        "account_transfer",
+        "other_income",
+    ]
+    amount_minor: int = Field(gt=0)
+    tx_date: date | None = None
+    payment_method: Literal["cash", "mpesa", "bank", "credit", "other"] = "cash"
+    account_id: str | None = None
+    counter_account_id: str | None = None
+    expense_category_id: str | None = None
+    customer_id: str | None = None
+    credit_sale_id: str | None = None
+    supplier_id: str | None = None
+    supplier_invoice_id: str | None = None
+    product_id: str | None = None
+    quantity: int | None = Field(default=None, gt=0)
+    unit_cost_minor: int | None = Field(default=None, ge=0)
+    due_date: date | None = None
+    invoice_number: str | None = Field(default=None, max_length=80)
+    mpesa_reference: str | None = Field(default=None, max_length=64)
+    verification_status: Literal["confirmed", "manually_recorded", "customer_confirmed", "provider_verified"] | None = None
+    description: str = Field(default="", max_length=500)
+    reference: str | None = Field(default=None, max_length=80)
+    source: str = Field(default="web", max_length=30)
+    client_operation_id: str | None = Field(default=None, max_length=80)
+
+
+class ReconciliationStartIn(BaseModel):
+    account_id: str
+    counted_balance_minor: int
+    reconciliation_date: date | None = None
+    notes: str = Field(default="", max_length=500)
+
+
+class ReconciliationCompleteIn(BaseModel):
+    notes: str = Field(default="", max_length=500)
+    post_adjustment: bool = False
+
+
+# ============================================================================
+# CUSTOMERS & CREDIT
+# ============================================================================
+
+class CustomerIn(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    phone: str = Field(default="", max_length=40)
+    email: str = Field(default="", max_length=255)
+    credit_limit_minor: int = Field(default=0, ge=0)
+    notes: str = Field(default="", max_length=500)
+
+
+class CustomerPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=160)
+    phone: str | None = Field(default=None, max_length=40)
+    email: str | None = Field(default=None, max_length=255)
+    credit_limit_minor: int | None = Field(default=None, ge=0)
+    notes: str | None = Field(default=None, max_length=500)
+
+
