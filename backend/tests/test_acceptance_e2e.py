@@ -54,3 +54,181 @@ def test_ai_grounding_swahili_and_prompt_injection_guardrail(client):
     assert inj.json()["blocked"] is True
 
 
+def test_offline_sync_csv_import_mpesa_webhook_and_critical_12_step_acceptance(client):
+    """Covers Phase 5 (Offline Sync, CSV Import, M-Pesa), Phase 6 (Billing, Admin), AND the full 12-Step Acceptance Test."""
+    # 1. Register & Login
+    _, headers = register_and_login(client, "acceptance@dukapilot.co.ke", "Amina Owner")
+    # 2. Create Business
+    biz = create_shop(client, headers, "Kasarani Retail Shop")
+    bid = biz["id"]
+
+    # 3. Create Custom Financial Account
+    acc = client.post(
+        f"/api/v1/businesses/{bid}/accounts",
+        headers=headers,
+        json={"name": "KCB Business Account", "account_type": "bank", "provider_name": "KCB", "opening_balance_minor": 2000000},
+    )
+    assert acc.status_code == 201
+    bank_id = acc.json()["id"]
+
+    # 4. Add Products (via direct API + CSV Preview & Commit)
+    p = client.post(
+        f"/api/v1/businesses/{bid}/products",
+        headers=headers,
+        json={"name": "Sugar 1kg", "purchase_cost_minor": 15000, "selling_price_minor": 19000, "quantity_on_hand": 20, "low_stock_threshold": 5},
+    )
+    assert p.status_code == 201
+    prod_id = p.json()["id"]
+
+    csv_body = "name,sku,category,unit,purchase_cost,selling_price,quantity,low_stock_threshold\nCooking Oil 1L,OIL-1,Cooking,btl,280,340,12,4\n"
+    prev = client.post(
+        f"/api/v1/businesses/{bid}/imports/csv/preview",
+        headers=headers,
+        json={"import_type": "products", "csv_content": csv_body},
+    )
+    assert prev.status_code == 200
+    assert prev.json()["valid_count"] == 1
+    comm = client.post(
+        f"/api/v1/businesses/{bid}/imports/csv/commit",
+        headers=headers,
+        json={"import_type": "products", "csv_content": csv_body},
+    )
+    assert comm.status_code == 200
+    assert comm.json()["imported_count"] == 1
+
+    # 5. Record Sale (with M-Pesa reference -> starts manually_recorded, then webhook upgrades to provider_verified!)
+    sale = client.post(
+        f"/api/v1/businesses/{bid}/transactions",
+        headers=headers,
+        json={
+            "tx_type": "cash_sale",
+            "amount_minor": 95000,
+            "payment_method": "mpesa",
+            "product_id": prod_id,
+            "quantity": 5,
+            "mpesa_reference": "SJP99TEST1",
+            "description": "Sold 5kg Sugar via M-Pesa",
+        },
+    )
+    assert sale.status_code == 201
+    assert sale.json()["verification_status"] == "manually_recorded"
+
+    # Verified M-Pesa Daraja webhook upgrades status to provider_verified!
+    wh_payload = {
+        "business_id": bid,
+        "mpesa_receipt": "SJP99TEST1",
+        "phone_number": "+254712000111",
+        "payer_name": "Jane Customer",
+        "amount_minor": 95000,
+        "tx_type": "c2b_till",
+    }
+    raw_bytes = json.dumps(wh_payload).encode("utf-8")
+    sig = hmac.new(settings.mpesa_webhook_secret.encode("utf-8"), raw_bytes, hashlib.sha256).hexdigest()
+    wh = client.post(
+        "/api/v1/mpesa/webhook",
+        content=raw_bytes,
+        headers={"Content-Type": "application/json", "X-Mpesa-Signature": sig},
+    )
+    assert wh.status_code == 200
+    assert wh.json()["verification_status"] == "provider_verified"
+
+    # 6. Record Expense
+    exp = client.post(
+        f"/api/v1/businesses/{bid}/transactions",
+        headers=headers,
+        json={"tx_type": "expense", "amount_minor": 30000, "payment_method": "bank", "account_id": bank_id, "description": "Delivery van"},
+    )
+    assert exp.status_code == 201
+
+    # 7. Record Customer Credit Sale
+    cust = client.post(f"/api/v1/businesses/{bid}/customers", headers=headers, json={"name": "Peter Kamau", "phone": "+254700123456"}).json()
+    cs = client.post(
+        f"/api/v1/businesses/{bid}/credit-sales",
+        headers=headers,
+        json={"customer_id": cust["id"], "amount_minor": 76000, "due_date": str(date.today() - timedelta(days=2)), "product_id": prod_id, "quantity": 4},
+    )
+    assert cs.status_code == 201
+
+    # 8. Record Customer Repayment
+    cp = client.post(
+        f"/api/v1/businesses/{bid}/customer-payments",
+        headers=headers,
+        json={"customer_id": cust["id"], "amount_minor": 36000, "account_id": bank_id, "payment_method": "bank"},
+    )
+    assert cp.status_code == 201
+
+    # 9. View Accurate Financial Reports (all 11 reports!)
+    for rtype in [
+        "daily_cash", "income_statement", "cash_flow", "balance_sheet", "trial_balance",
+        "customer_debt", "supplier_payable", "inventory_valuation", "expense_report",
+        "product_profitability", "reconciliation_report",
+    ]:
+        rep = client.get(f"/api/v1/businesses/{bid}/reports/live/{rtype}", headers=headers)
+        assert rep.status_code == 200, f"Report {rtype} failed: {rep.text}"
+
+    # 10. Receive Grounded Business Insights
+    recs = client.get(f"/api/v1/businesses/{bid}/ai/recommendations", headers=headers)
+    assert recs.status_code == 200
+    assert len(recs.json()) >= 1
+
+    # 11. Export Real PDF, CSV, and XLSX Reports
+    for fmt in ("pdf", "csv", "xlsx"):
+        req = client.post(
+            f"/api/v1/businesses/{bid}/reports",
+            headers=headers,
+            json={"report_type": "income_statement", "export_format": fmt},
+        )
+        assert req.status_code == 201
+        dl = client.get(req.json()["download_url"], headers=headers)
+        assert dl.status_code == 200
+        assert len(dl.content) > 50
+
+    # 12. Invite Another User with Restricted Permissions
+    inv = client.post(
+        f"/api/v1/businesses/{bid}/members",
+        headers=headers,
+        json={"email": "staff@dukapilot.co.ke", "full_name": "Shop Assistant", "role": "cashier"},
+    )
+    assert inv.status_code == 201
+
+    # Bonus: Offline batch sync idempotency & duplicate protection
+    sync_payload = {
+        "operations": [
+            {
+                "client_operation_id": "offline-op-1001",
+                "operation_type": "transaction",
+                "payload": {"tx_type": "cash_sale", "amount_minor": 45000, "payment_method": "cash", "description": "Offline counter sale"},
+            }
+        ]
+    }
+    s1 = client.post(f"/api/v1/businesses/{bid}/sync", headers=headers, json=sync_payload)
+    assert s1.status_code == 200
+    assert s1.json()["confirmed_count"] == 1
+    s2 = client.post(f"/api/v1/businesses/{bid}/sync", headers=headers, json=sync_payload)
+    assert s2.status_code == 200
+    assert s2.json()["duplicate_count"] == 1
+    assert s2.json()["confirmed_count"] == 0
+
+    # Bonus: Subscription plan upgrade & billing invoice
+    bill = client.post(f"/api/v1/businesses/{bid}/billing/plan", headers=headers, json={"plan_code": "growth", "payment_method": "mpesa"})
+    assert bill.status_code == 200
+    assert bill.json()["subscription"]["plan_code"] == "growth"
+    assert len(bill.json()["invoices"]) == 1
+
+    # Bonus: Demo login (Owner & Platform Admin) works out of the box!
+    demo = client.post("/api/v1/auth/demo-login")
+    assert demo.status_code == 200
+    demo_headers = {"Authorization": f"Bearer {demo.json()['access_token']}"}
+    demo_shops = client.get("/api/v1/businesses", headers=demo_headers).json()
+    assert len(demo_shops) >= 1
+    demo_bs = client.get(f"/api/v1/businesses/{demo_shops[0]['id']}/reports/live/balance_sheet", headers=demo_headers).json()
+    assert demo_bs["summary"]["is_balanced"] is True
+
+    admin = client.post("/api/v1/auth/demo-login?role=admin")
+    assert admin.status_code == 200
+    admin_headers = {"Authorization": f"Bearer {admin.json()['access_token']}"}
+    adm_ov = client.get("/api/v1/admin/overview", headers=admin_headers)
+    assert adm_ov.status_code == 200
+    assert adm_ov.json()["summary"]["total_organizations"] >= 2
+
+
