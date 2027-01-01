@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CheckCircle2, Download, FileSpreadsheet, FileText, Upload } from "lucide-react";
+import { CheckCircle2, Database, Download, FileSpreadsheet, FileText, Landmark, Upload } from "lucide-react";
 import { apiRequest, downloadFileFromApi } from "@/lib/api";
 import { useApp } from "@/lib/authContext";
+import { formatMoney } from "@/lib/money";
 import StatusBadge from "@/components/ui/StatusBadge";
 
 const REPORTS = [
@@ -21,14 +22,22 @@ const REPORTS = [
 ];
 
 export default function ReportsPage() {
-  const { activeBusinessId, refreshTick, triggerRefresh, showToast } = useApp();
-  const [section, setSection] = useState("statements"); // statements | import
+  const { activeBusiness, activeBusinessId, refreshTick, triggerRefresh, showToast } = useApp();
+  const [section, setSection] = useState("statements"); // statements | tax | import
   const [selectedReport, setSelectedReport] = useState("income_statement");
   const [periodStart, setPeriodStart] = useState(() => new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10));
   const [periodEnd, setPeriodEnd] = useState(() => new Date().toISOString().slice(0, 10));
   const [reportData, setReportData] = useState(null);
   const [exportsList, setExportsList] = useState([]);
   const [exporting, setExporting] = useState("");
+  const [backingUp, setBackingUp] = useState(false);
+
+  // Kenya KRA Tax Readiness state
+  const nowDate = new Date();
+  const [taxYear, setTaxYear] = useState(nowDate.getFullYear());
+  const [taxMonth, setTaxMonth] = useState(nowDate.getMonth() + 1);
+  const [taxSummary, setTaxSummary] = useState(null);
+  const [loadingTax, setLoadingTax] = useState(false);
 
   // CSV Import Wizard state
   const [importType, setImportType] = useState("products");
@@ -51,6 +60,59 @@ export default function ReportsPage() {
     load();
     return () => { alive = false; };
   }, [activeBusinessId, selectedReport, periodStart, periodEnd, section, refreshTick]);
+
+  useEffect(() => {
+    if (!activeBusinessId || section !== "tax") return;
+    let alive = true;
+    async function loadTax() {
+      setLoadingTax(true);
+      try {
+        const res = await apiRequest(
+          `/businesses/${activeBusinessId}/tax/kenya-summary?year=${taxYear}&month=${taxMonth}`
+        );
+        if (alive) setTaxSummary(res);
+      } catch (err) {
+        if (alive) showToast(err.message || "Could not load Kenya tax summary", "error");
+      } finally {
+        if (alive) setLoadingTax(false);
+      }
+    }
+    loadTax();
+    return () => { alive = false; };
+  }, [activeBusinessId, section, taxYear, taxMonth, refreshTick, showToast]);
+
+  async function handleFullBackup() {
+    if (!activeBusinessId) return;
+    setBackingUp(true);
+    try {
+      const data = await apiRequest(`/businesses/${activeBusinessId}/export-all`);
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `dukapilot_full_backup_${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast("Full shop JSON backup downloaded — your data always belongs to you.");
+    } catch (err) {
+      showToast(err.message || "Backup download failed", "error");
+    } finally {
+      setBackingUp(false);
+    }
+  }
+
+  async function handleDownloadEtims() {
+    if (!activeBusinessId) return;
+    try {
+      await downloadFileFromApi(
+        `/businesses/${activeBusinessId}/tax/etims-export?year=${taxYear}&month=${taxMonth}`,
+        `dukapilot_kra_etims_${taxYear}_${String(taxMonth).padStart(2, "0")}.csv`
+      );
+      showToast("Downloaded KRA eTIMS-friendly sales CSV.");
+    } catch (err) {
+      showToast(err.message || "Could not export eTIMS CSV", "error");
+    }
+  }
 
   async function handleExport(fmt) {
     setExporting(fmt);
@@ -133,25 +195,119 @@ export default function ReportsPage() {
             All 11 statements are generated directly from your verified accounting ledger — ready to print or share in PDF, Excel, or CSV.
           </p>
         </div>
-        <div className="inline-flex rounded-xl border border-stone-200 bg-white p-1">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setSection("statements")}
-            className={`rounded-lg px-4 py-2 text-xs font-bold ${section === "statements" ? "bg-forest text-white" : "text-stone-600"}`}
+            disabled={backingUp}
+            onClick={handleFullBackup}
+            className="btn-secondary py-2 text-xs"
+            title="Download all accounts, products, customers, suppliers, and journal records as JSON"
           >
-            Financial Statements (11)
+            <Database className="h-3.5 w-3.5 text-forest" />
+            {backingUp ? "Preparing..." : "Full Backup (JSON)"}
           </button>
-          <button
-            type="button"
-            onClick={() => setSection("import")}
-            className={`rounded-lg px-4 py-2 text-xs font-bold ${section === "import" ? "bg-forest text-white" : "text-stone-600"}`}
-          >
-            Import from CSV / Excel
-          </button>
+          <div className="inline-flex rounded-xl border border-stone-200 bg-white p-1">
+            <button
+              type="button"
+              onClick={() => setSection("statements")}
+              className={`rounded-lg px-3.5 py-2 text-xs font-bold ${section === "statements" ? "bg-forest text-white" : "text-stone-600"}`}
+            >
+              Statements (11)
+            </button>
+            <button
+              type="button"
+              onClick={() => setSection("tax")}
+              className={`rounded-lg px-3.5 py-2 text-xs font-bold ${section === "tax" ? "bg-forest text-white" : "text-stone-600"}`}
+            >
+              Kenya Tax (KRA)
+            </button>
+            <button
+              type="button"
+              onClick={() => setSection("import")}
+              className={`rounded-lg px-3.5 py-2 text-xs font-bold ${section === "import" ? "bg-forest text-white" : "text-stone-600"}`}
+            >
+              Import CSV
+            </button>
+          </div>
         </div>
       </div>
 
-      {section === "statements" ? (
+      {section === "tax" ? (
+        <div className="card p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 pb-4">
+            <div className="flex items-start gap-2.5">
+              <Landmark className="mt-0.5 h-5 w-5 text-forest" />
+              <div>
+                <h2 className="text-lg font-extrabold text-ink">Kenya Tax Readiness — KRA 3% Turnover Tax &amp; eTIMS CSV</h2>
+                <p className="text-xs text-stone-500">
+                  Built straight from confirmed ledger sales (automatically excluding owner deposits, personal drawings, and reversed entries).
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={taxMonth}
+                onChange={(e) => setTaxMonth(Number(e.target.value))}
+                className="input-field w-auto py-1.5 text-xs"
+              >
+                {["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].map((mName, idx) => (
+                  <option key={mName} value={idx + 1}>
+                    {mName}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="number"
+                value={taxYear}
+                onChange={(e) => setTaxYear(Number(e.target.value))}
+                className="input-field w-24 py-1.5 text-xs tabular-nums"
+              />
+              <button type="button" onClick={handleDownloadEtims} className="btn-primary py-2 text-xs">
+                <Download className="h-3.5 w-3.5" /> Download eTIMS CSV
+              </button>
+            </div>
+          </div>
+
+          {loadingTax || !taxSummary ? (
+            <p className="text-sm text-stone-500">Computing monthly KRA summary from your ledger...</p>
+          ) : (
+            <div className="space-y-4">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="rounded-2xl bg-paper p-4">
+                  <div className="text-[11px] font-bold uppercase text-stone-400">Gross Taxable Turnover</div>
+                  <div className="mt-1 tabular-nums text-xl font-extrabold text-ink">
+                    {formatMoney(taxSummary.gross_taxable_turnover_minor, activeBusiness?.currency || "KES")}
+                  </div>
+                  <div className="mt-1 text-[11px] text-stone-500">{taxSummary.sales_transactions_count} sale(s)</div>
+                </div>
+                <div className="rounded-2xl border border-forest/20 bg-forest-soft/60 p-4">
+                  <div className="text-[11px] font-bold uppercase text-forest">Estimated KRA TOT ({taxSummary.tot_rate_pct}%)</div>
+                  <div className="mt-1 tabular-nums text-xl font-extrabold text-forest">
+                    {formatMoney(taxSummary.estimated_tot_minor, activeBusiness?.currency || "KES")}
+                  </div>
+                  <div className="mt-1 text-[11px] text-stone-600">Due on iTax by {taxSummary.filing_due_date}</div>
+                </div>
+                <div className="rounded-2xl bg-paper p-4">
+                  <div className="text-[11px] font-bold uppercase text-stone-400">Shop KRA PIN</div>
+                  <div className="mt-1 font-mono text-base font-extrabold text-ink">{taxSummary.kra_pin}</div>
+                  <div className="mt-1 text-[11px] text-stone-500">Editable under Settings</div>
+                </div>
+                <div className="rounded-2xl bg-paper p-4">
+                  <div className="text-[11px] font-bold uppercase text-stone-400">Excluded Personal Drawings</div>
+                  <div className="mt-1 tabular-nums text-xl font-extrabold text-amber-800">
+                    {formatMoney(taxSummary.excluded_owner_withdrawals_minor, activeBusiness?.currency || "KES")}
+                  </div>
+                  <div className="mt-1 text-[11px] text-stone-500">Cleanly separated from sales</div>
+                </div>
+              </div>
+              <div className="rounded-xl border border-stone-200 bg-stone-50 p-4 text-xs text-stone-700 space-y-1.5">
+                <div className="font-bold text-ink">{taxSummary.eligibility_note}</div>
+                <p className="text-stone-500">{taxSummary.disclaimer}</p>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : section === "statements" ? (
         <div className="grid gap-6 lg:grid-cols-12">
           {/* Report Selector List */}
           <div className="space-y-1.5 lg:col-span-4">

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
+  AlertTriangle,
   BarChart3,
   Bell,
   Building2,
@@ -15,12 +16,15 @@ import {
   Lightbulb,
   LogOut,
   Menu,
+  MoonStar,
   Package,
   Plus,
   Receipt,
   RefreshCw,
   Settings,
   ShieldCheck,
+  ShoppingBag,
+  Trash2,
   Truck,
   Users,
   UserCheck,
@@ -33,6 +37,7 @@ import { useApp } from "@/lib/authContext";
 import QuickRecordModal from "@/components/ui/QuickRecordModal";
 import Modal from "@/components/ui/Modal";
 import { apiRequest } from "@/lib/api";
+import { formatMoney } from "@/lib/money";
 
 export default function AppShell({ children }) {
   const {
@@ -43,11 +48,17 @@ export default function AppShell({ children }) {
     loadingAuth,
     lang,
     setLang,
+    dataSaver,
+    setDataSaver,
+    largeText,
+    setLargeText,
     t,
     effectiveOnline,
     simulateOffline,
     setSimulateOffline,
     pendingOps,
+    retryOfflineOperation,
+    discardOfflineOperation,
     syncing,
     syncOfflineNow,
     selectBusiness,
@@ -63,6 +74,10 @@ export default function AppShell({ children }) {
   const router = useRouter();
   const [mobileMenu, setMobileMenu] = useState(false);
   const [syncMenuOpen, setSyncMenuOpen] = useState(false);
+  const [conflictModalOpen, setConflictModalOpen] = useState(false);
+  const [editingOpId, setEditingOpId] = useState("");
+  const [editAmountMajor, setEditAmountMajor] = useState("");
+  const [editDescription, setEditDescription] = useState("");
   const [newShopOpen, setNewShopOpen] = useState(false);
   const [shopName, setShopName] = useState("");
   const [shopLocation, setShopLocation] = useState("Nairobi, Kenya");
@@ -98,6 +113,8 @@ export default function AppShell({ children }) {
       label: lang === "sw" ? "Biashara Yangu" : "Daily Operations",
       items: [
         { href: "/app", label: t("nav.overview"), icon: Home },
+        { href: "/app/sell", label: t("nav.sell"), icon: ShoppingBag },
+        { href: "/app/close-day", label: t("nav.closeDay"), icon: MoonStar },
         { href: "/app/money", label: t("nav.money"), icon: Wallet },
         { href: "/app/transactions", label: t("nav.transactions"), icon: Receipt },
         { href: "/app/customers", label: t("nav.customers"), icon: Users },
@@ -126,7 +143,35 @@ export default function AppShell({ children }) {
     },
   ];
 
-  const pendingCount = pendingOps.filter((o) => o.status === "pending_sync" || o.status === "conflict").length;
+  const pendingCount = pendingOps.filter(
+    (o) => o.status === "pending_sync" || o.status === "conflict" || o.status === "rejected"
+  ).length;
+  const conflictCount = pendingOps.filter((o) => o.status === "conflict" || o.status === "rejected").length;
+
+  function startEditOfflineOp(op) {
+    setEditingOpId(op.client_operation_id);
+    setEditAmountMajor(String(Number(op.payload?.amount_minor || 0) / 100));
+    setEditDescription(op.payload?.description || "");
+  }
+
+  async function saveAndRetryOp(op) {
+    const parsedMinor = Math.round(Number(editAmountMajor || 0) * 100);
+    if (!Number.isFinite(parsedMinor) || parsedMinor <= 0) {
+      showToast("Enter a valid amount above 0.", "error");
+      return;
+    }
+    const updatedPayload = {
+      ...op.payload,
+      amount_minor: parsedMinor,
+      description: editDescription.trim() || op.payload?.description || "Offline transaction",
+    };
+    await retryOfflineOperation(op, updatedPayload);
+    setEditingOpId("");
+    showToast("Updated offline item — queued for sync.");
+    if (effectiveOnline) {
+      await syncOfflineNow();
+    }
+  }
 
   async function handleCreateNewShop(e) {
     e.preventDefault();
@@ -306,17 +351,17 @@ export default function AppShell({ children }) {
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Bar */}
-        <header className="no-print sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-stone-200 bg-white/95 px-4 py-3 backdrop-blur sm:px-6">
-          <div className="flex items-center gap-3">
+        <header className="no-print sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-stone-200 bg-white/95 px-3 py-3 backdrop-blur sm:gap-3 sm:px-6">
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={() => setMobileMenu(true)}
-              className="rounded-xl p-2 text-stone-700 hover:bg-stone-100 lg:hidden"
+              className="shrink-0 rounded-xl p-2 text-stone-700 hover:bg-stone-100 lg:hidden"
               aria-label="Open menu"
             >
               <Menu className="h-5 w-5" />
             </button>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="truncate text-sm font-bold text-ink sm:text-base">
                 {activeBusiness ? activeBusiness.name : "DukaPilot"}
               </div>
@@ -326,7 +371,7 @@ export default function AppShell({ children }) {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             {/* Offline & Sync Status Control */}
             <div className="relative">
               <button
@@ -356,9 +401,11 @@ export default function AppShell({ children }) {
               </button>
 
               {syncMenuOpen && (
-                <div className="absolute right-0 mt-2 w-72 rounded-2xl border border-stone-200 bg-white p-4 shadow-soft z-50">
+                <div className="absolute right-0 mt-2 w-80 rounded-2xl border border-stone-200 bg-white p-4 shadow-soft z-50">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold uppercase tracking-wide text-stone-500">Connection & Sync</span>
+                    <span className="text-xs font-bold uppercase tracking-wide text-stone-500">
+                      {lang === "sw" ? "Mtandao na Muonekano" : "Sync & Field Display"}
+                    </span>
                     <button type="button" onClick={() => setSyncMenuOpen(false)} className="text-stone-400 hover:text-ink">
                       <X className="h-4 w-4" />
                     </button>
@@ -368,34 +415,88 @@ export default function AppShell({ children }) {
                       ? "Connected. Transactions post directly to your ledger and are cached locally."
                       : "Offline mode active. New entries are saved on this device as Pending Sync until connection returns."}
                   </p>
-                  <div className="mt-3 flex items-center justify-between rounded-xl bg-stone-50 px-3 py-2">
-                    <span className="text-xs font-semibold text-stone-700">Simulate Offline Mode</span>
-                    <button
-                      type="button"
-                      onClick={() => setSimulateOffline((v) => !v)}
-                      className={`h-6 w-11 rounded-full transition ${simulateOffline ? "bg-amber-600" : "bg-stone-300"} p-0.5`}
-                    >
-                      <span
-                        className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                          simulateOffline ? "translate-x-5" : "translate-x-0"
-                        }`}
-                      />
-                    </button>
+                  <div className="mt-3 space-y-2">
+                    <div className="flex items-center justify-between rounded-xl bg-stone-50 px-3 py-2">
+                      <span className="text-xs font-semibold text-stone-700">Simulate Offline Mode</span>
+                      <button
+                        type="button"
+                        onClick={() => setSimulateOffline((v) => !v)}
+                        className={`h-6 w-11 rounded-full transition ${simulateOffline ? "bg-amber-600" : "bg-stone-300"} p-0.5`}
+                        aria-label="Toggle Simulate Offline Mode"
+                      >
+                        <span
+                          className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                            simulateOffline ? "translate-x-5" : "translate-x-0"
+                          }`}
+                        />
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between rounded-xl bg-stone-50 px-3 py-2">
+                      <div>
+                        <div className="text-xs font-semibold text-stone-700">Data-Saver Mode</div>
+                        <div className="text-[10px] text-stone-500">Lighter UI for weak connections</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setDataSaver(!dataSaver)}
+                        className={`h-6 w-11 rounded-full transition ${dataSaver ? "bg-forest" : "bg-stone-300"} p-0.5`}
+                        aria-label="Toggle Data Saver Mode"
+                      >
+                        <span
+                          className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                            dataSaver ? "translate-x-5" : "translate-x-0"
+                          }`}
+                        />
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between rounded-xl bg-stone-50 px-3 py-2">
+                      <div>
+                        <div className="text-xs font-semibold text-stone-700">Large Text</div>
+                        <div className="text-[10px] text-stone-500">Easier reading at the counter</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setLargeText(!largeText)}
+                        className={`h-6 w-11 rounded-full transition ${largeText ? "bg-forest" : "bg-stone-300"} p-0.5`}
+                        aria-label="Toggle Large Text"
+                      >
+                        <span
+                          className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                            largeText ? "translate-x-5" : "translate-x-0"
+                          }`}
+                        />
+                      </button>
+                    </div>
                   </div>
-                  {pendingCount > 0 && effectiveOnline && (
+                  <div className="mt-3 flex flex-col gap-2">
+                    {pendingCount > 0 && effectiveOnline && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          syncOfflineNow();
+                          setSyncMenuOpen(false);
+                        }}
+                        disabled={syncing}
+                        className="btn-primary w-full text-xs"
+                      >
+                        <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
+                        {syncing ? "Syncing..." : `${t("actions.syncNow")} (${pendingCount})`}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
-                        syncOfflineNow();
                         setSyncMenuOpen(false);
+                        setConflictModalOpen(true);
                       }}
-                      disabled={syncing}
-                      className="btn-primary mt-3 w-full text-xs"
+                      className={`btn-secondary w-full text-xs ${conflictCount > 0 ? "border-amber-300 bg-amber-50 text-amber-900" : ""}`}
                     >
-                      <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
-                      {syncing ? "Syncing..." : `${t("actions.syncNow")} (${pendingCount})`}
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      {conflictCount > 0
+                        ? `Resolve ${conflictCount} Sync Conflict(s)`
+                        : `Inspect Offline Queue (${pendingOps.length})`}
                     </button>
-                  )}
+                  </div>
                 </div>
               )}
             </div>
@@ -411,9 +512,9 @@ export default function AppShell({ children }) {
               <span>{lang === "en" ? "EN" : "SW"}</span>
             </button>
 
-            {/* Primary Record Action */}
+            {/* Primary Record Action (hidden on xs since Mobile Bottom Nav has centered + CTA) */}
             {activeBusiness && activeBusiness.role !== "viewer" && (
-              <button type="button" onClick={() => openQuickRecord("cash_sale")} className="btn-primary">
+              <button type="button" onClick={() => openQuickRecord("cash_sale")} className="btn-primary hidden sm:inline-flex">
                 <Plus className="h-4 w-4" />
                 <span>{t("actions.record")}</span>
               </button>
@@ -474,21 +575,21 @@ export default function AppShell({ children }) {
       <nav className="no-print fixed bottom-0 left-0 right-0 z-30 flex items-center justify-around border-t border-stone-200 bg-white px-2 py-2 lg:hidden">
         <Link
           href="/app"
-          className={`flex flex-col items-center gap-0.5 rounded-xl px-3 py-1 text-[11px] font-semibold ${
+          className={`flex flex-col items-center gap-0.5 rounded-xl px-2.5 py-1 text-[11px] font-semibold ${
             pathname === "/app" ? "text-forest" : "text-stone-500"
           }`}
         >
           <Home className="h-5 w-5" />
-          <span>Today</span>
+          <span>{lang === "sw" ? "Leo" : "Today"}</span>
         </Link>
         <Link
-          href="/app/money"
-          className={`flex flex-col items-center gap-0.5 rounded-xl px-3 py-1 text-[11px] font-semibold ${
-            pathname.startsWith("/app/money") ? "text-forest" : "text-stone-500"
+          href="/app/sell"
+          className={`flex flex-col items-center gap-0.5 rounded-xl px-2.5 py-1 text-[11px] font-semibold ${
+            pathname.startsWith("/app/sell") ? "text-forest" : "text-stone-500"
           }`}
         >
-          <Wallet className="h-5 w-5" />
-          <span>Money</span>
+          <ShoppingBag className="h-5 w-5" />
+          <span>{lang === "sw" ? "Uza" : "Sell"}</span>
         </Link>
         {activeBusiness && activeBusiness.role !== "viewer" && (
           <button
@@ -502,26 +603,151 @@ export default function AppShell({ children }) {
         )}
         <Link
           href="/app/customers"
-          className={`flex flex-col items-center gap-0.5 rounded-xl px-3 py-1 text-[11px] font-semibold ${
+          className={`flex flex-col items-center gap-0.5 rounded-xl px-2.5 py-1 text-[11px] font-semibold ${
             pathname.startsWith("/app/customers") ? "text-forest" : "text-stone-500"
           }`}
         >
           <Users className="h-5 w-5" />
-          <span>Credit</span>
+          <span>{lang === "sw" ? "Madeni" : "Credit"}</span>
         </Link>
         <Link
-          href="/app/assistant"
-          className={`flex flex-col items-center gap-0.5 rounded-xl px-3 py-1 text-[11px] font-semibold ${
-            pathname.startsWith("/app/assistant") ? "text-forest" : "text-stone-500"
+          href="/app/close-day"
+          className={`flex flex-col items-center gap-0.5 rounded-xl px-2.5 py-1 text-[11px] font-semibold ${
+            pathname.startsWith("/app/close-day") ? "text-forest" : "text-stone-500"
           }`}
         >
-          <Lightbulb className="h-5 w-5" />
-          <span>Advisor</span>
+          <MoonStar className="h-5 w-5" />
+          <span>{lang === "sw" ? "Funga" : "Close"}</span>
         </Link>
       </nav>
 
       {/* Global Quick Record Modal */}
       <QuickRecordModal />
+
+      {/* Offline Queue & Conflict Resolution Modal */}
+      <Modal
+        open={conflictModalOpen}
+        onClose={() => {
+          setConflictModalOpen(false);
+          setEditingOpId("");
+        }}
+        title={lang === "sw" ? "Foleni ya Nje ya Mtandao na Marekebisho" : "Offline Queue & Conflict Resolver"}
+        subtitle="Review saved offline entries, edit any item rejected by the ledger (e.g. out-of-stock or wrong amount), retry sync, or discard safely."
+      >
+        {pendingOps.length === 0 ? (
+          <div className="rounded-xl bg-emerald-50/70 p-5 text-center text-sm text-emerald-900">
+            <CheckCircle2 className="mx-auto mb-2 h-6 w-6 text-emerald-700" />
+            All caught up — zero pending or conflicted offline entries on this device.
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {pendingOps.map((op) => {
+              const isEditing = editingOpId === op.client_operation_id;
+              const isProblem = op.status === "conflict" || op.status === "rejected";
+              return (
+                <div
+                  key={op.client_operation_id}
+                  className={`rounded-xl border p-3.5 ${
+                    isProblem ? "border-amber-300 bg-amber-50/50" : "border-stone-200 bg-stone-50/60"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold uppercase tracking-wide text-stone-700">
+                          {op.payload?.tx_type?.replaceAll("_", " ") || op.operation_type}
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                            isProblem ? "bg-amber-200 text-amber-900" : "bg-stone-200 text-stone-700"
+                          }`}
+                        >
+                          {op.status}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-sm font-semibold text-ink">
+                        {op.payload?.description || "Offline entry"} —{" "}
+                        <span className="tabular-nums">
+                          {formatMoney(op.payload?.amount_minor || 0, activeBusiness?.currency)}
+                        </span>
+                      </div>
+                      {op.error_message && (
+                        <p className="mt-1 text-xs font-medium text-red-700">Reason: {op.error_message}</p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {!isEditing && (
+                        <button
+                          type="button"
+                          onClick={() => startEditOfflineOp(op)}
+                          className="rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-xs font-semibold text-ink hover:bg-stone-50"
+                        >
+                          Edit &amp; Retry
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => discardOfflineOperation(op.client_operation_id)}
+                        className="rounded-lg border border-red-200 bg-white p-1.5 text-red-600 hover:bg-red-50"
+                        title="Discard offline entry"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  {isEditing && (
+                    <div className="mt-3 space-y-2 border-t border-stone-200 pt-3">
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <div>
+                          <label className="label-text">Amount ({activeBusiness?.currency || "KES"})</label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={editAmountMajor}
+                            onChange={(e) => setEditAmountMajor(e.target.value)}
+                            className="input-field py-1.5 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="label-text">Description</label>
+                          <input
+                            type="text"
+                            value={editDescription}
+                            onChange={(e) => setEditDescription(e.target.value)}
+                            className="input-field py-1.5 text-xs"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <button type="button" onClick={() => setEditingOpId("")} className="btn-secondary py-1.5 text-xs">
+                          Cancel
+                        </button>
+                        <button type="button" onClick={() => saveAndRetryOp(op)} className="btn-primary py-1.5 text-xs">
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          Save &amp; Retry Sync
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            {effectiveOnline && pendingOps.some((o) => o.status === "pending_sync") && (
+              <button
+                type="button"
+                onClick={async () => {
+                  await syncOfflineNow();
+                }}
+                disabled={syncing}
+                className="btn-primary w-full text-xs"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
+                {syncing ? "Syncing..." : "Sync All Pending Now"}
+              </button>
+            )}
+          </div>
+        )}
+      </Modal>
 
       {/* Create New Shop Modal */}
       <Modal

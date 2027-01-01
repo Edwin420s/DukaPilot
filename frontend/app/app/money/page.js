@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowLeftRight, CheckCircle2, ClipboardCheck, Plus, ShieldCheck, Smartphone, Wallet } from "lucide-react";
+import { ArrowLeftRight, CheckCircle2, ClipboardCheck, FileSpreadsheet, MessageSquareText, Plus, ShieldCheck, Smartphone, Upload, Wallet } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { useApp } from "@/lib/authContext";
 import { formatMoney, parseMajorToMinor } from "@/lib/money";
@@ -34,6 +34,16 @@ export default function MoneyPage() {
   const [mpesaModal, setMpesaModal] = useState(false);
   const [mpesaForm, setMpesaForm] = useState({ mpesa_receipt: "", phone_number: "", payer_name: "", amount: "", verification_status: "customer_confirmed" });
   const [verifyingId, setVerifyingId] = useState("");
+
+  // Paste M-Pesa SMS → Instant Record
+  const [smsText, setSmsText] = useState("");
+  const [smsParsed, setSmsParsed] = useState(null);
+  const [smsBusy, setSmsBusy] = useState(false);
+
+  // 2-Minute M-Pesa Statement CSV Importer
+  const [stmtCsv, setStmtCsv] = useState("");
+  const [stmtPreview, setStmtPreview] = useState(null);
+  const [stmtBusy, setStmtBusy] = useState(false);
 
   useEffect(() => {
     if (!activeBusinessId) return;
@@ -194,6 +204,90 @@ export default function MoneyPage() {
       showToast(err.message, "error");
     } finally {
       setSavingOpening(false);
+    }
+  }
+
+  async function handleParseSms() {
+    if (!smsText.trim() || !activeBusinessId) return;
+    setSmsBusy(true);
+    try {
+      const res = await apiRequest(`/businesses/${activeBusinessId}/mpesa/parse-sms`, {
+        method: "POST",
+        body: { sms_text: smsText.trim() },
+      });
+      setSmsParsed(res);
+      showToast(`Parsed M-Pesa ${res.mpesa_receipt || "SMS"} (${formatMoney(res.amount_minor, curr)}).`);
+    } catch (err) {
+      showToast(err.message || "Could not parse M-Pesa message", "error");
+    } finally {
+      setSmsBusy(false);
+    }
+  }
+
+  async function handlePostParsedSms() {
+    if (!smsParsed || !activeBusinessId) return;
+    const mpesaAcc = accounts.find((a) => a.account_type === "mobile_money" || a.account_type === "mpesa") || accounts[0];
+    setSmsBusy(true);
+    try {
+      await apiRequest(`/businesses/${activeBusinessId}/transactions`, {
+        method: "POST",
+        body: {
+          tx_type: smsParsed.suggested_tx_type,
+          amount_minor: smsParsed.amount_minor,
+          tx_date: smsParsed.tx_date,
+          payment_method: "mpesa",
+          account_id: mpesaAcc?.id || null,
+          customer_id: smsParsed.matched_customer_id || null,
+          supplier_id: smsParsed.matched_supplier_id || null,
+          mpesa_reference: smsParsed.mpesa_receipt || null,
+          verification_status: smsParsed.verification_status || "customer_confirmed",
+          description: smsParsed.description,
+          source: "mpesa_sms_parser",
+        },
+      });
+      setSmsText("");
+      setSmsParsed(null);
+      triggerRefresh();
+      showToast("M-Pesa SMS posted straight into your balanced ledger!");
+    } catch (err) {
+      showToast(err.message || "Could not post transaction", "error");
+    } finally {
+      setSmsBusy(false);
+    }
+  }
+
+  async function handlePreviewStatement() {
+    if (!stmtCsv.trim() || !activeBusinessId) return;
+    setStmtBusy(true);
+    try {
+      const res = await apiRequest(`/businesses/${activeBusinessId}/mpesa/statement/preview`, {
+        method: "POST",
+        body: { csv_content: stmtCsv.trim() },
+      });
+      setStmtPreview(res);
+    } catch (err) {
+      showToast(err.message || "Could not read M-Pesa statement CSV", "error");
+    } finally {
+      setStmtBusy(false);
+    }
+  }
+
+  async function handleCommitStatement() {
+    if (!stmtCsv.trim() || !activeBusinessId) return;
+    setStmtBusy(true);
+    try {
+      const res = await apiRequest(`/businesses/${activeBusinessId}/mpesa/statement/commit`, {
+        method: "POST",
+        body: { csv_content: stmtCsv.trim() },
+      });
+      setStmtCsv("");
+      setStmtPreview(null);
+      triggerRefresh();
+      showToast(`Imported ${res.imported_count} M-Pesa row(s) (${res.skipped_duplicates} duplicates skipped).`);
+    } catch (err) {
+      showToast(err.message || "Statement import failed", "error");
+    } finally {
+      setStmtBusy(false);
     }
   }
 
@@ -394,6 +488,139 @@ export default function MoneyPage() {
               )}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      {/* Paste M-Pesa SMS + 2-Minute M-Pesa Statement CSV Tools */}
+      <div className="grid gap-5 lg:grid-cols-2">
+        <div className="card p-6 space-y-3">
+          <div className="flex items-center gap-2">
+            <MessageSquareText className="h-5 w-5 text-forest" />
+            <div>
+              <h2 className="text-base font-extrabold text-ink">Paste M-Pesa SMS to Record</h2>
+              <p className="text-xs text-stone-500">
+                Stop typing amounts manually — paste a Safaricom SMS, check the preview, and post in 1 click.
+              </p>
+            </div>
+          </div>
+          <textarea
+            rows={3}
+            value={smsText}
+            onChange={(e) => {
+              setSmsText(e.target.value);
+              setSmsParsed(null);
+            }}
+            placeholder="e.g. SLK789XY23 Confirmed.You have received Ksh2,450.00 from MARY WANJIKU 0712345678 on 14/4/26 at 2:10 PM."
+            className="input-field text-xs"
+          />
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={!smsText.trim() || smsBusy}
+              onClick={handleParseSms}
+              className="btn-secondary text-xs"
+            >
+              {smsBusy ? "Reading..." : "1. Read M-Pesa SMS"}
+            </button>
+            {smsParsed && (
+              <button
+                type="button"
+                disabled={smsBusy || smsParsed.duplicate_receipt_warning}
+                onClick={handlePostParsedSms}
+                className="btn-primary text-xs"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                2. Confirm &amp; Post {formatMoney(smsParsed.amount_minor, curr)}
+              </button>
+            )}
+          </div>
+          {smsParsed && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs text-emerald-950 space-y-1">
+              <div className="font-bold">
+                {smsParsed.suggested_tx_type.replaceAll("_", " ").toUpperCase()} ·{" "}
+                {formatMoney(smsParsed.amount_minor, curr)} ({smsParsed.mpesa_receipt || "No Code"})
+              </div>
+              <div>
+                {smsParsed.description} · Date: {smsParsed.tx_date}
+              </div>
+              {smsParsed.matched_customer_name && (
+                <div className="font-semibold text-forest">Matched customer: {smsParsed.matched_customer_name}</div>
+              )}
+              {smsParsed.duplicate_receipt_warning && (
+                <div className="font-bold text-red-700">Duplicate warning: this M-Pesa code is already recorded.</div>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="card p-6 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <FileSpreadsheet className="h-5 w-5 text-forest" />
+              <div>
+                <h2 className="text-base font-extrabold text-ink">Import M-Pesa Statement CSV</h2>
+                <p className="text-xs text-stone-500">
+                  Fill your dashboard in 2 minutes from a Safaricom M-Pesa CSV export (auto-skips duplicates).
+                </p>
+              </div>
+            </div>
+            <label className="btn-secondary cursor-pointer py-1.5 text-xs">
+              <Upload className="h-3.5 w-3.5" /> Upload CSV
+              <input
+                type="file"
+                accept=".csv,text/csv"
+                className="hidden"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (f) {
+                    setStmtCsv(await f.text());
+                    setStmtPreview(null);
+                  }
+                }}
+              />
+            </label>
+          </div>
+          <textarea
+            rows={3}
+            value={stmtCsv}
+            onChange={(e) => {
+              setStmtCsv(e.target.value);
+              setStmtPreview(null);
+            }}
+            placeholder="Receipt No.,Completion Time,Details,Paid In,Withdrawn"
+            className="input-field font-mono text-xs"
+          />
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={!stmtCsv.trim() || stmtBusy}
+              onClick={handlePreviewStatement}
+              className="btn-secondary text-xs"
+            >
+              {stmtBusy ? "Checking..." : "1. Preview Statement"}
+            </button>
+            {stmtPreview && stmtPreview.new_rows > 0 && (
+              <button
+                type="button"
+                disabled={stmtBusy}
+                onClick={handleCommitStatement}
+                className="btn-primary text-xs"
+              >
+                2. Import {stmtPreview.new_rows} New Row(s)
+              </button>
+            )}
+          </div>
+          {stmtPreview && (
+            <div className="rounded-xl border border-stone-200 bg-paper p-3 text-xs space-y-1">
+              <div className="font-bold text-ink">
+                {stmtPreview.new_rows} new · {stmtPreview.duplicate_rows} already imported
+              </div>
+              <div className="text-stone-600 tabular-nums">
+                Inflows: <strong className="text-forest">{formatMoney(stmtPreview.new_inflow_minor, curr)}</strong> ·
+                Outflows: <strong>{formatMoney(stmtPreview.new_outflow_minor, curr)}</strong>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

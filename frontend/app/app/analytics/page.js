@@ -13,6 +13,8 @@ import {
 } from "recharts";
 import {
   Activity,
+  BarChart2,
+  CheckCircle2,
   Clock,
   RefreshCw,
   ShieldAlert,
@@ -37,12 +39,15 @@ const QUADRANT_FILTERS = [
 ];
 
 export default function AnalyticsPage() {
-  const { activeBusiness, activeBusinessId, refreshTick, triggerRefresh, showToast, lang } = useApp();
+  const { activeBusiness, activeBusinessId, loadSession, refreshTick, triggerRefresh, showToast, lang } = useApp();
   const [cashFlow, setCashFlow] = useState(null);
   const [profit, setProfit] = useState(null);
   const [wc, setWc] = useState(null);
   const [credit, setCredit] = useState(null);
   const [story, setStory] = useState(null);
+  const [backtest, setBacktest] = useState(null);
+  const [benchmarks, setBenchmarks] = useState(null);
+  const [togglingBench, setTogglingBench] = useState(false);
   const [simForecast, setSimForecast] = useState(null);
   const [days, setDays] = useState(14);
   const [quadrantFilter, setQuadrantFilter] = useState("all");
@@ -64,12 +69,14 @@ export default function AnalyticsPage() {
     if (!activeBusinessId) return;
     let alive = true;
     async function load() {
-      const [cf, pr, w, cr, st] = await Promise.all([
+      const [cf, pr, w, cr, st, bt, bm] = await Promise.all([
         apiRequest(`/businesses/${activeBusinessId}/analytics/cash-flow?days=${days}`),
         apiRequest(`/businesses/${activeBusinessId}/analytics/profitability`),
         apiRequest(`/businesses/${activeBusinessId}/analytics/working-capital`),
         apiRequest(`/businesses/${activeBusinessId}/analytics/credit-risk`),
         apiRequest(`/businesses/${activeBusinessId}/intelligence/story?language=${lang}&horizon_days=14`).catch(() => null),
+        apiRequest(`/businesses/${activeBusinessId}/intelligence/backtest?lookback_days=30`).catch(() => null),
+        apiRequest(`/businesses/${activeBusinessId}/intelligence/benchmarks`).catch(() => null),
       ]);
       if (!alive) return;
       setCashFlow(cf);
@@ -77,6 +84,8 @@ export default function AnalyticsPage() {
       setWc(w);
       setCredit(cr);
       setStory(st);
+      setBacktest(bt);
+      setBenchmarks(bm);
       setSimForecast(st?.cash_forecast || null);
       setSimSpendKes(0);
       setSimCollectKes(0);
@@ -146,6 +155,25 @@ export default function AnalyticsPage() {
         { bucket: "31+d Overdue", amount: Math.round(credit.aging_buckets_minor.overdue_31_plus / 100) },
       ]
     : [];
+
+  async function handleToggleBenchmarkOptIn(nextOptIn) {
+    if (!activeBusinessId) return;
+    setTogglingBench(true);
+    try {
+      await apiRequest(`/businesses/${activeBusinessId}`, {
+        method: "PATCH",
+        body: { benchmark_opt_in: nextOptIn },
+      });
+      await loadSession();
+      const bm = await apiRequest(`/businesses/${activeBusinessId}/intelligence/benchmarks`);
+      setBenchmarks(bm);
+      showToast(nextOptIn ? "Opt-in peer benchmarks enabled privately." : "Peer benchmarks turned off.");
+    } catch (err) {
+      showToast(err.message || "Could not update benchmark setting", "error");
+    } finally {
+      setTogglingBench(false);
+    }
+  }
 
   async function handleSavePolicy(e) {
     e.preventDefault();
@@ -639,6 +667,150 @@ export default function AnalyticsPage() {
               </div>
             ))}
           </div>
+        </div>
+      </div>
+
+      {/* 5B. FORECAST ACCURACY BACK-TEST & OPT-IN ANONYMOUS PEER BENCHMARKS */}
+      <div className="grid gap-5 lg:grid-cols-2">
+        {/* Forecast Back-Test Honesty Proof */}
+        <div className="card p-6 space-y-4">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 text-forest" />
+                <h2 className="text-base font-extrabold text-ink">Forecast Accuracy Back-Test</h2>
+              </div>
+              <p className="mt-0.5 text-xs text-stone-500">
+                Walk-forward replay checking how close past next-day predictions were to your real closing cash (zero look-ahead).
+              </p>
+            </div>
+            {backtest?.quality && (
+              <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold capitalize text-emerald-800">
+                {backtest.quality}
+              </span>
+            )}
+          </div>
+
+          {!backtest ? (
+            <p className="text-xs text-stone-500">Loading historical back-test...</p>
+          ) : backtest.status !== "ok" ? (
+            <div className="rounded-xl bg-stone-50 p-4 text-xs text-stone-600">{backtest.message}</div>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <div className="rounded-xl bg-paper p-3">
+                  <div className="text-[10px] font-bold uppercase text-stone-400">Avg Error (MAE)</div>
+                  <div className="mt-1 tabular-nums text-sm font-extrabold text-ink">
+                    {formatMoney(backtest.mae_minor, curr)}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-paper p-3">
+                  <div className="text-[10px] font-bold uppercase text-stone-400">Error Rate (MAPE)</div>
+                  <div className="mt-1 tabular-nums text-sm font-extrabold text-forest">{backtest.mape_pct}%</div>
+                </div>
+                <div className="rounded-xl bg-paper p-3">
+                  <div className="text-[10px] font-bold uppercase text-stone-400">Direction Hit</div>
+                  <div className="mt-1 tabular-nums text-sm font-extrabold text-ink">
+                    {backtest.direction_accuracy_pct}%
+                  </div>
+                </div>
+                <div className="rounded-xl bg-paper p-3">
+                  <div className="text-[10px] font-bold uppercase text-stone-400">Inside 80% Band</div>
+                  <div className="mt-1 tabular-nums text-sm font-extrabold text-forest">
+                    {backtest.within_confidence_band_pct}%
+                  </div>
+                </div>
+              </div>
+              <p className="text-xs text-stone-600">{backtest.message}</p>
+              {backtest.points?.length > 0 && (
+                <div className="h-44 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={backtest.points.slice(-10).map((p) => ({
+                        label: p.label,
+                        Actual: Math.round(p.actual_cash_minor / 100),
+                        Predicted: Math.round(p.predicted_cash_minor / 100),
+                      }))}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="#E7E5E4" />
+                      <XAxis dataKey="label" tick={{ fontSize: 10 }} />
+                      <YAxis tick={{ fontSize: 10 }} width={56} />
+                      <Tooltip />
+                      <Legend wrapperStyle={{ fontSize: "11px" }} />
+                      <Bar dataKey="Actual" fill="#114B3A" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="Predicted" fill="#94A3B8" radius={[4, 4, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Opt-In Anonymous Peer Benchmarks */}
+        <div className="card p-6 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <BarChart2 className="h-4 w-4 text-forest" />
+                <h2 className="text-base font-extrabold text-ink">Anonymous Peer Benchmarks (Opt-In)</h2>
+              </div>
+              <p className="mt-0.5 text-xs text-stone-500">
+                Compare margins &amp; credit health privately against Kenyan retail reference medians. Your data is never shared.
+              </p>
+            </div>
+            {["owner", "manager"].includes(activeBusiness?.role) && (
+              <button
+                type="button"
+                disabled={togglingBench}
+                onClick={() => handleToggleBenchmarkOptIn(!benchmarks?.opted_in)}
+                className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                  benchmarks?.opted_in
+                    ? "border border-stone-200 bg-stone-100 text-stone-700 hover:bg-stone-200"
+                    : "bg-forest text-white hover:bg-forest-dark"
+                }`}
+              >
+                {togglingBench ? "Updating..." : benchmarks?.opted_in ? "Opt Out" : "Enable Privately"}
+              </button>
+            )}
+          </div>
+
+          {!benchmarks ? (
+            <p className="text-xs text-stone-500">Loading benchmark settings...</p>
+          ) : !benchmarks.opted_in ? (
+            <div className="rounded-xl border border-stone-200 bg-paper p-5 text-xs leading-relaxed text-stone-600">
+              {benchmarks.message}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="text-[11px] font-bold text-forest">{benchmarks.cohort_label}</div>
+              {benchmarks.metrics.map((m) => (
+                <div key={m.key} className="rounded-xl border border-stone-200 bg-paper p-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-ink">{m.label}</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        m.status === "above" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
+                      }`}
+                    >
+                      {m.status === "above" ? "Ahead of Median" : "Room to Improve"}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between tabular-nums">
+                    <span className="font-extrabold text-forest">
+                      Your Shop: {m.your_value}
+                      {m.unit}
+                    </span>
+                    <span className="text-stone-500">
+                      Peer Median: {m.peer_median}
+                      {m.unit}
+                    </span>
+                  </div>
+                </div>
+              ))}
+              <p className="text-[11px] text-stone-400">{benchmarks.methodology_note}</p>
+            </div>
+          )}
         </div>
       </div>
 

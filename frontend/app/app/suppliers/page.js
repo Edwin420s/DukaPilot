@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Banknote, BellRing, FilePlus2, FileText, PackagePlus, Plus, Scale, Truck } from "lucide-react";
+import { AlertTriangle, Banknote, BellRing, FilePlus2, FileText, MessageCircle, PackagePlus, Plus, Scale, Sparkles, Truck } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { useApp } from "@/lib/authContext";
 import { formatMoney, parseMajorToMinor } from "@/lib/money";
@@ -11,9 +11,10 @@ import Modal from "@/components/ui/Modal";
 import EmptyState from "@/components/ui/EmptyState";
 
 export default function SuppliersPage() {
-  const { activeBusiness, activeBusinessId, openQuickRecord, refreshTick, triggerRefresh, showToast } = useApp();
+  const { activeBusiness, activeBusinessId, lang, openQuickRecord, refreshTick, triggerRefresh, showToast } = useApp();
   const [suppliers, setSuppliers] = useState([]);
   const [comparisons, setComparisons] = useState([]);
+  const [suggested, setSuggested] = useState(null);
   const [accounts, setAccounts] = useState([]);
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -43,15 +44,17 @@ export default function SuppliersPage() {
     async function load() {
       setLoading(true);
       try {
-        const [s, cmp, a, p] = await Promise.all([
+        const [s, cmp, sug, a, p] = await Promise.all([
           apiRequest(`/businesses/${activeBusinessId}/suppliers`),
           apiRequest(`/businesses/${activeBusinessId}/suppliers/price-comparisons`),
+          apiRequest(`/businesses/${activeBusinessId}/suppliers/suggested-orders?language=${lang}`).catch(() => null),
           apiRequest(`/businesses/${activeBusinessId}/accounts?payment_only=true`),
           apiRequest(`/businesses/${activeBusinessId}/products`).catch(() => []),
         ]);
         if (!alive) return;
         setSuppliers(s);
         setComparisons(cmp);
+        setSuggested(sug);
         setAccounts(a);
         setProducts(p);
         if (a[0] && !payForm.account_id) setPayForm((f) => ({ ...f, account_id: a[0].id }));
@@ -252,6 +255,103 @@ export default function SuppliersPage() {
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Wholesale Price-Hike Alerts */}
+      {suggested?.price_alerts?.length > 0 && (
+        <div className="card border-amber-200 bg-amber-50/50 p-5">
+          <div className="flex items-center gap-2 text-amber-900">
+            <AlertTriangle className="h-4 w-4 text-amber-700" />
+            <h2 className="text-base font-extrabold">Wholesale Price-Hike Alerts (≥ 5% Jump)</h2>
+          </div>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            {suggested.price_alerts.map((al) => (
+              <div key={al.product_id} className="rounded-xl border border-amber-200 bg-white p-3.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-extrabold text-ink">{al.product_name}</span>
+                  <span className="rounded-full bg-red-100 px-2 py-0.5 font-bold text-red-700">
+                    +{al.pct_increase}%
+                  </span>
+                </div>
+                <div className="mt-1 text-stone-600">
+                  Latest: <strong>{formatMoney(al.latest_cost_minor, curr)}/{al.unit}</strong> ({al.latest_supplier}) vs
+                  prior avg {formatMoney(al.prior_avg_cost_minor, curr)}.
+                </div>
+                <div className="mt-1.5 font-semibold text-forest">{al.recommendation}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Smart ML Restock Orders (Ready for WhatsApp) */}
+      {suggested?.orders?.length > 0 && (
+        <div className="card p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-forest" />
+                <h2 className="text-base font-extrabold text-ink">Smart Restock Orders (By Stockout Prediction)</h2>
+              </div>
+              <p className="mt-0.5 text-xs text-stone-500">
+                Grouped automatically by your lowest-cost recorded supplier for each fast-selling or low-stock item.
+              </p>
+            </div>
+            <div className="rounded-xl bg-paper px-3 py-1.5 text-xs font-bold text-ink tabular-nums">
+              Safe Budget: {formatMoney(suggested.safe_to_spend_minor, curr)} · Total Est:{" "}
+              <span className={suggested.all_fit_safe_budget ? "text-forest" : "text-amber-700"}>
+                {formatMoney(suggested.total_suggested_order_minor, curr)}
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-4 grid gap-4 md:grid-cols-2">
+            {suggested.orders.map((ord, idx) => (
+              <div key={ord.supplier_id || idx} className="rounded-2xl border border-stone-200 bg-paper p-4">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div className="font-extrabold text-ink">{ord.supplier_name}</div>
+                    <div className="text-xs text-stone-500">
+                      {ord.items_count} item(s) · Est.{" "}
+                      <strong className="tabular-nums text-ink">{formatMoney(ord.estimated_total_minor, curr)}</strong>
+                    </div>
+                  </div>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      ord.fits_safe_to_spend ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
+                    }`}
+                  >
+                    {ord.fits_safe_to_spend ? "Fits Safe Budget" : "Exceeds Safe Budget"}
+                  </span>
+                </div>
+                <ul className="mt-3 space-y-1.5 text-xs text-stone-700">
+                  {ord.items.map((ln) => (
+                    <li key={ln.product_id} className="flex justify-between gap-2 rounded-lg bg-white px-2.5 py-1.5">
+                      <span className="truncate font-medium">
+                        {ln.product_name} ({ln.quantity_on_hand} left
+                        {ln.predicted_days_left != null ? ` · ~${ln.predicted_days_left}d` : ""})
+                      </span>
+                      <span className="shrink-0 font-bold tabular-nums text-forest">
+                        Order {ln.order_qty} {ln.unit}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-3 flex justify-end">
+                  <a
+                    href={ord.whatsapp_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-primary py-2 text-xs"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" />
+                    Send Order on WhatsApp
+                  </a>
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       )}

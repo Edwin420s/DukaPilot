@@ -13,18 +13,22 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Flame,
   HandCoins,
   Info,
   Lightbulb,
+  MoonStar,
   Package,
   Receipt,
   ShieldAlert,
   ShoppingBag,
   Sparkles,
   Split,
+  Target,
   TrendingUp,
   Truck,
   Wallet,
+  X,
 } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { useApp } from "@/lib/authContext";
@@ -46,12 +50,27 @@ export default function DashboardPage() {
   const [periodDays, setPeriodDays] = useState("30");
   const [overview, setOverview] = useState(null);
   const [story, setStory] = useState(null);
+  const [goals, setGoals] = useState(null);
   const [recs, setRecs] = useState([]);
   const [recentTxs, setRecentTxs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showAwcDetails, setShowAwcDetails] = useState(false);
   const [showHealthPillars, setShowHealthPillars] = useState(false);
   const [simSpendKes, setSimSpendKes] = useState(0);
+  const [tourOpen, setTourOpen] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      setTourOpen(window.localStorage.getItem("dukapilot_tour_dismissed") !== "1");
+    }
+  }, []);
+
+  function dismissTour() {
+    setTourOpen(false);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem("dukapilot_tour_dismissed", "1");
+    }
+  }
 
   useEffect(() => {
     if (!activeBusinessId) return;
@@ -63,15 +82,17 @@ export default function DashboardPage() {
         const end = new Date();
         const start = new Date(Date.now() - (parseInt(periodDays, 10) - 1) * 86400000);
         const qs = `?period_start=${start.toISOString().slice(0, 10)}&period_end=${end.toISOString().slice(0, 10)}`;
-        const [ov, st, insights, txResp] = await Promise.all([
+        const [ov, st, gl, insights, txResp] = await Promise.all([
           apiRequest(`/businesses/${activeBusinessId}/overview${qs}`),
           apiRequest(`/businesses/${activeBusinessId}/intelligence/story?language=${lang}&horizon_days=14`).catch(() => null),
+          apiRequest(`/businesses/${activeBusinessId}/goals`).catch(() => null),
           apiRequest(`/businesses/${activeBusinessId}/insights`),
           apiRequest(`/businesses/${activeBusinessId}/transactions?limit=8`),
         ]);
         if (!alive) return;
         setOverview(ov);
         setStory(st);
+        setGoals(gl);
         setRecs(insights || []);
         setRecentTxs(txResp?.items || []);
         setSimSpendKes(0);
@@ -129,7 +150,15 @@ export default function DashboardPage() {
               : "Loading live numbers from your ledger..."}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link href="/app/sell" className="btn-primary py-2 text-xs">
+            <ShoppingBag className="h-3.5 w-3.5" />
+            {lang === "sw" ? "Uza Haraka" : "Quick Sell"}
+          </Link>
+          <Link href="/app/close-day" className="btn-secondary py-2 text-xs">
+            <MoonStar className="h-3.5 w-3.5 text-forest" />
+            {lang === "sw" ? "Funga Duka" : "Close Day"}
+          </Link>
           <div className="inline-flex rounded-xl border border-stone-200/80 bg-white p-1 shadow-sm">
             {PERIOD_OPTIONS.map((opt) => (
               <button
@@ -146,6 +175,95 @@ export default function DashboardPage() {
           </div>
         </div>
       </div>
+
+      {/* Dismissible First-Time Guided Tour */}
+      {tourOpen && (
+        <div className="rounded-2xl border border-forest/20 bg-white p-4 shadow-sm">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="text-xs font-bold uppercase tracking-wider text-forest">
+                {lang === "sw" ? "Mwongozo wa Dakika 1" : "Quick Start · 3 Daily Habits"}
+              </div>
+              <p className="mt-0.5 text-xs text-stone-600">
+                Follow these three 1-minute habits every day so your Safe-to-Spend number stays sharp and trustworthy:
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={dismissTour}
+              className="rounded-lg p-1 text-stone-400 hover:bg-stone-100 hover:text-ink"
+              aria-label="Dismiss quick start tour"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="mt-3 grid gap-2.5 sm:grid-cols-3">
+            <Link href="/app/sell" className="rounded-xl border border-stone-200/80 bg-paper p-3 hover:border-forest/40 transition">
+              <div className="text-xs font-bold text-ink">1. Sell at the Counter →</div>
+              <div className="mt-0.5 text-[11px] text-stone-500">Tap tiles, scan barcodes, or paste M-Pesa SMS.</div>
+            </Link>
+            <Link href="/app/customers" className="rounded-xl border border-stone-200/80 bg-paper p-3 hover:border-forest/40 transition">
+              <div className="text-xs font-bold text-ink">2. Collect Overdue Credit →</div>
+              <div className="mt-0.5 text-[11px] text-stone-500">Send polite 1-tap WhatsApp reminders with your Till.</div>
+            </Link>
+            <Link href="/app/close-day" className="rounded-xl border border-stone-200/80 bg-paper p-3 hover:border-forest/40 transition">
+              <div className="text-xs font-bold text-ink">3. Close the Day in 2 Min →</div>
+              <div className="mt-0.5 text-[11px] text-stone-500">Count your cash box &amp; get tomorrow&apos;s plan on WhatsApp.</div>
+            </Link>
+          </div>
+        </div>
+      )}
+
+      {/* Compact Weekly Goal & Streak Progress Strip */}
+      {goals && (
+        <div className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
+              <Flame className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-extrabold text-ink">
+                  {goals.current_streak_days > 0
+                    ? `${goals.current_streak_days}-Day Bookkeeping Streak`
+                    : "Start Today's Streak"}
+                </span>
+                {goals.longest_streak_days > 1 && (
+                  <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-bold text-stone-600">
+                    Best: {goals.longest_streak_days}d
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-xs text-stone-500">{goals.nudge}</p>
+            </div>
+          </div>
+
+          {goals.weekly_sales_goal_minor > 0 ? (
+            <div className="w-full sm:w-64">
+              <div className="flex items-center justify-between text-xs">
+                <span className="flex items-center gap-1 font-semibold text-stone-600">
+                  <Target className="h-3.5 w-3.5 text-forest" /> Weekly Sales Goal
+                </span>
+                <span className="tabular-nums font-extrabold text-forest">{goals.sales_goal_pct}%</span>
+              </div>
+              <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-stone-100">
+                <div
+                  className="h-full rounded-full bg-forest transition-all"
+                  style={{ width: `${Math.min(100, goals.sales_goal_pct || 0)}%` }}
+                />
+              </div>
+              <div className="mt-1 flex justify-between text-[11px] text-stone-500 tabular-nums">
+                <span>{formatMoney(goals.week_sales_minor, curr)} this week</span>
+                <span>Target: {formatMoney(goals.weekly_sales_goal_minor, curr)}</span>
+              </div>
+            </div>
+          ) : (
+            <Link href="/app/settings" className="btn-secondary shrink-0 py-1.5 text-xs">
+              <Target className="h-3.5 w-3.5 text-forest" /> Set Weekly Target
+            </Link>
+          )}
+        </div>
+      )}
 
       {/* Data Completeness Banner */}
       {comp && comp.warnings?.length > 0 && (

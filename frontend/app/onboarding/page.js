@@ -26,10 +26,12 @@ export default function OnboardingPage() {
     currency: "KES",
   });
 
-  // Step 2: Opening Cash & M-Pesa balances
+  // Step 2: Opening Cash & M-Pesa balances + Optional 2-min M-Pesa Statement CSV import
   const [openingCash, setOpeningCash] = useState("");
   const [openingMpesa, setOpeningMpesa] = useState("");
   const [openingBank, setOpeningBank] = useState("");
+  const [mpesaCsv, setMpesaCsv] = useState("");
+  const [showMpesaImport, setShowMpesaImport] = useState(false);
 
   // Step 3: Optional first product + optional notebook migration (customer debt & supplier bill)
   const [prod, setProd] = useState({ name: "", unit: "pcs", purchase_cost: "", selling_price: "", quantity: "10" });
@@ -74,6 +76,12 @@ export default function OnboardingPage() {
         await apiRequest(`/businesses/${createdBiz.id}/opening-balances`, {
           method: "POST",
           body: { balances },
+        });
+      }
+      if (mpesaCsv.trim()) {
+        await apiRequest(`/businesses/${createdBiz.id}/mpesa/statement/commit`, {
+          method: "POST",
+          body: { csv_content: mpesaCsv.trim() },
         });
       }
       setStep(3);
@@ -326,6 +334,40 @@ export default function OnboardingPage() {
                   placeholder="e.g. 50000"
                   className="input-field text-lg font-bold tabular-nums"
                 />
+              </div>
+
+              <div className="rounded-2xl border border-stone-200 bg-stone-50/70 p-4">
+                <button
+                  type="button"
+                  onClick={() => setShowMpesaImport((v) => !v)}
+                  className="flex w-full items-center justify-between text-left text-xs font-bold text-ink"
+                >
+                  <span>Want an instant Day-1 dashboard? Import last month&apos;s M-Pesa CSV (optional)</span>
+                  {showMpesaImport ? <ChevronUp className="h-4 w-4 text-stone-500" /> : <ChevronDown className="h-4 w-4 text-stone-500" />}
+                </button>
+                {showMpesaImport && (
+                  <div className="mt-3 space-y-2 border-t border-stone-200 pt-3">
+                    <p className="text-[11px] text-stone-600">
+                      Upload or paste a Safaricom M-Pesa CSV statement — DukaPilot fills your sales, expenses, and forecasts in seconds.
+                    </p>
+                    <input
+                      type="file"
+                      accept=".csv,text/csv"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (f) setMpesaCsv(await f.text());
+                      }}
+                      className="block w-full text-xs text-stone-600"
+                    />
+                    <textarea
+                      rows={3}
+                      value={mpesaCsv}
+                      onChange={(e) => setMpesaCsv(e.target.value)}
+                      placeholder="Receipt No.,Completion Time,Details,Paid In,Withdrawn"
+                      className="input-field font-mono text-xs"
+                    />
+                  </div>
+                )}
               </div>
 
               {error && <div className="rounded-xl bg-red-50 px-4 py-2 text-sm text-red-700">{error}</div>}

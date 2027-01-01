@@ -22,6 +22,19 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* Accessibility & Low-Data Modes for field devices */
+html.large-text {
+  font-size: 112.5%;
+}
+
+html.data-saver *,
+html.data-saver *::before,
+html.data-saver *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
 button,
 input,
 select,

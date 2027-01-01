@@ -1,14 +1,39 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CalendarClock, Download, KeyRound, Lock, Plus, ShieldCheck, Trash2, User } from "lucide-react";
+import { CalendarClock, Download, KeyRound, Lock, MessageCircle, Plus, ShieldCheck, Trash2, User } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { useApp } from "@/lib/authContext";
+import { parseMajorToMinor } from "@/lib/money";
 import StatusBadge from "@/components/ui/StatusBadge";
 
 export default function SettingsPage() {
-  const { user, activeBusiness, activeBusinessId, lang, setLang, loadSession, refreshTick, triggerRefresh, showToast } = useApp();
-  const [bizForm, setBizForm] = useState({ name: "", business_type: "", location: "", phone: "", allow_negative_stock: false });
+  const {
+    user,
+    activeBusiness,
+    activeBusinessId,
+    lang,
+    setLang,
+    dataSaver,
+    setDataSaver,
+    largeText,
+    setLargeText,
+    loadSession,
+    refreshTick,
+    triggerRefresh,
+    showToast,
+  } = useApp();
+  const [bizForm, setBizForm] = useState({
+    name: "",
+    business_type: "",
+    location: "",
+    phone: "",
+    kra_pin: "",
+    weekly_sales_goal_major: "",
+    weekly_profit_goal_major: "",
+    benchmark_opt_in: false,
+    allow_negative_stock: false,
+  });
   const [profileForm, setProfileForm] = useState({ full_name: "", phone: "" });
   const [periods, setPeriods] = useState([]);
   const [newPeriodOpen, setNewPeriodOpen] = useState(false);
@@ -33,6 +58,14 @@ export default function SettingsPage() {
         business_type: activeBusiness.business_type || "",
         location: activeBusiness.location || "",
         phone: activeBusiness.phone || "",
+        kra_pin: activeBusiness.kra_pin || "",
+        weekly_sales_goal_major: activeBusiness.weekly_sales_goal_minor
+          ? String(activeBusiness.weekly_sales_goal_minor / 100)
+          : "",
+        weekly_profit_goal_major: activeBusiness.weekly_profit_goal_minor
+          ? String(activeBusiness.weekly_profit_goal_minor / 100)
+          : "",
+        benchmark_opt_in: !!activeBusiness.benchmark_opt_in,
         allow_negative_stock: !!activeBusiness.allow_negative_stock,
       });
     }
@@ -56,9 +89,23 @@ export default function SettingsPage() {
   async function saveBusiness(e) {
     e.preventDefault();
     try {
-      await apiRequest(`/businesses/${activeBusinessId}`, { method: "PATCH", body: bizForm });
+      await apiRequest(`/businesses/${activeBusinessId}`, {
+        method: "PATCH",
+        body: {
+          name: bizForm.name,
+          business_type: bizForm.business_type,
+          location: bizForm.location,
+          phone: bizForm.phone,
+          kra_pin: bizForm.kra_pin.trim().toUpperCase(),
+          weekly_sales_goal_minor: parseMajorToMinor(bizForm.weekly_sales_goal_major),
+          weekly_profit_goal_minor: parseMajorToMinor(bizForm.weekly_profit_goal_major),
+          benchmark_opt_in: bizForm.benchmark_opt_in,
+          allow_negative_stock: bizForm.allow_negative_stock,
+        },
+      });
       await loadSession();
-      showToast("Shop profile saved.");
+      triggerRefresh();
+      showToast("Shop profile, goals & tax settings saved.");
     } catch (err) {
       showToast(err.message, "error");
     }
@@ -184,6 +231,42 @@ export default function SettingsPage() {
                 <input type="text" disabled={!canManage} value={bizForm.location} onChange={(e) => setBizForm({ ...bizForm, location: e.target.value })} className="input-field" />
               </div>
             </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="label-text">Shop Phone (WhatsApp / SMS)</label>
+                <input type="text" disabled={!canManage} value={bizForm.phone} onChange={(e) => setBizForm({ ...bizForm, phone: e.target.value })} placeholder="+2547..." className="input-field" />
+              </div>
+              <div>
+                <label className="label-text">Kenya KRA PIN (for eTIMS / TOT)</label>
+                <input type="text" disabled={!canManage} value={bizForm.kra_pin} onChange={(e) => setBizForm({ ...bizForm, kra_pin: e.target.value.toUpperCase() })} placeholder="e.g. A001234567B" className="input-field font-mono uppercase" />
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="label-text">Weekly Sales Goal ({activeBusiness?.currency || "KES"})</label>
+                <input type="number" min="0" step="100" disabled={!canManage} value={bizForm.weekly_sales_goal_major} onChange={(e) => setBizForm({ ...bizForm, weekly_sales_goal_major: e.target.value })} placeholder="e.g. 65000" className="input-field tabular-nums" />
+              </div>
+              <div>
+                <label className="label-text">Weekly Profit Goal ({activeBusiness?.currency || "KES"})</label>
+                <input type="number" min="0" step="100" disabled={!canManage} value={bizForm.weekly_profit_goal_major} onChange={(e) => setBizForm({ ...bizForm, weekly_profit_goal_major: e.target.value })} placeholder="e.g. 15000" className="input-field tabular-nums" />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between rounded-xl border border-stone-200 bg-paper px-4 py-3">
+              <div>
+                <div className="text-xs font-bold text-ink">Opt-In Anonymous Peer Benchmarks</div>
+                <div className="text-[11px] text-stone-500">Compare your shop margins privately against Kenyan retail medians.</div>
+              </div>
+              <input
+                type="checkbox"
+                disabled={!canManage}
+                checked={bizForm.benchmark_opt_in}
+                onChange={(e) => setBizForm({ ...bizForm, benchmark_opt_in: e.target.checked })}
+                className="h-4 w-4 accent-forest"
+              />
+            </div>
+
             <div className="flex items-center justify-between rounded-xl border border-stone-200 bg-paper px-4 py-3">
               <div>
                 <div className="text-xs font-bold text-ink">Allow Negative Stock</div>
@@ -207,6 +290,23 @@ export default function SettingsPage() {
                 <button type="button" onClick={() => setLang("en")} className={`rounded-md px-3 py-1 ${lang === "en" ? "bg-forest text-white" : "text-stone-600"}`}>English</button>
                 <button type="button" onClick={() => setLang("sw")} className={`rounded-md px-3 py-1 ${lang === "sw" ? "bg-forest text-white" : "text-stone-600"}`}>Kiswahili</button>
               </div>
+            </div>
+
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-stone-200 bg-paper px-4 py-3">
+                <div>
+                  <div className="text-xs font-bold text-ink">Data-Saver Mode</div>
+                  <div className="text-[11px] text-stone-500">Lighter transitions on weak networks</div>
+                </div>
+                <input type="checkbox" checked={dataSaver} onChange={(e) => setDataSaver(e.target.checked)} className="h-4 w-4 accent-forest" />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-stone-200 bg-paper px-4 py-3">
+                <div>
+                  <div className="text-xs font-bold text-ink">Large Text Mode</div>
+                  <div className="text-[11px] text-stone-500">Larger counter readability</div>
+                </div>
+                <input type="checkbox" checked={largeText} onChange={(e) => setLargeText(e.target.checked)} className="h-4 w-4 accent-forest" />
+              </label>
             </div>
 
             {canManage && (
@@ -285,20 +385,39 @@ export default function SettingsPage() {
             )}
           </div>
 
-          {/* Data Ownership & Portability Export (Kenya DPA 2019) */}
-          <div className="card p-6">
-            <div className="flex items-center gap-2">
-              <Download className="h-4 w-4 text-forest" />
-              <h2 className="text-base font-bold text-ink">Your Data Ownership Export</h2>
+          {/* Data Ownership, Privacy Promise & Kiswahili/English Support */}
+          <div className="card p-6 space-y-4">
+            <div>
+              <div className="flex items-center gap-2">
+                <Download className="h-4 w-4 text-forest" />
+                <h2 className="text-base font-bold text-ink">Your Data, Privacy Promise &amp; Support</h2>
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-stone-600">
+                <strong>Plain Privacy Promise (Kenya DPA 2019):</strong> Your shop&apos;s books belong 100% to you.
+                We never sell your financial records, never share customer debts with competitors, and isolate every shop
+                with fail-closed database row-level security.
+              </p>
             </div>
-            <p className="mt-1 text-xs text-stone-500">
-              Download a full machine-readable backup of your shop&apos;s accounts, customers, suppliers, and inventory anytime.
-            </p>
-            {canManage && (
-              <button type="button" onClick={handleExportAllData} className="btn-secondary mt-4">
-                <Download className="h-4 w-4" /> Export All Shop Data (JSON)
-              </button>
-            )}
+            <div className="flex flex-wrap gap-2">
+              {canManage && (
+                <button type="button" onClick={handleExportAllData} className="btn-secondary text-xs">
+                  <Download className="h-4 w-4" /> Export All Shop Data (JSON)
+                </button>
+              )}
+              <a
+                href={`https://wa.me/254700000000?text=${encodeURIComponent(
+                  lang === "sw"
+                    ? `Habari timu ya DukaPilot, nahitaji msaada wa duka langu (${activeBusiness?.name || ""}).`
+                    : `Hello DukaPilot Support, I need help with my shop (${activeBusiness?.name || ""}).`
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-secondary text-xs text-forest"
+              >
+                <MessageCircle className="h-4 w-4" />
+                {lang === "sw" ? "Msaada kwa WhatsApp (Kiswahili)" : "WhatsApp Support (EN / SW)"}
+              </a>
+            </div>
           </div>
         </div>
       </div>

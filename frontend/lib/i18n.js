@@ -3,6 +3,8 @@ export const TRANSLATIONS = {
     brandTagline: "Daily Money Control",
     nav: {
       overview: "Today & Overview",
+      sell: "Quick Sell (POS)",
+      closeDay: "Close Day (2 min)",
       money: "Money & Cash Count",
       transactions: "Activity",
       customers: "Customers & Credit",
@@ -84,6 +86,8 @@ export const TRANSLATIONS = {
     brandTagline: "Udhibiti wa Pesa za Duka",
     nav: {
       overview: "Leo na Muhtasari",
+      sell: "Uza Haraka (POS)",
+      closeDay: "Funga Duka (Dak 2)",
       money: "Pesa na Kuhesabu Cash",
       transactions: "Miamala Yote",
       customers: "Wateja na Madeni",

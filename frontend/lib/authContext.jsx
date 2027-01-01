@@ -13,6 +13,8 @@ import {
 const AppContext = createContext(null);
 const ACTIVE_BIZ_KEY = "dukapilot_active_business_id";
 const LANG_KEY = "dukapilot_lang";
+const DATA_SAVER_KEY = "dukapilot_data_saver";
+const LARGE_TEXT_KEY = "dukapilot_large_text";
 
 export function AppProvider({ children }) {
   const [user, setUser] = useState(null);
@@ -20,6 +22,8 @@ export function AppProvider({ children }) {
   const [activeBusinessId, setActiveBusinessId] = useState("");
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [lang, setLangState] = useState("en");
+  const [dataSaver, setDataSaverState] = useState(false);
+  const [largeText, setLargeTextState] = useState(false);
   const [isOnline, setIsOnline] = useState(true);
   const [simulateOffline, setSimulateOffline] = useState(false);
   const [pendingOps, setPendingOps] = useState([]);
@@ -49,6 +53,24 @@ export function AppProvider({ children }) {
     }
   }, []);
 
+  const setDataSaver = useCallback((enabled) => {
+    const val = Boolean(enabled);
+    setDataSaverState(val);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(DATA_SAVER_KEY, val ? "1" : "0");
+      document.documentElement.classList.toggle("data-saver", val);
+    }
+  }, []);
+
+  const setLargeText = useCallback((enabled) => {
+    const val = Boolean(enabled);
+    setLargeTextState(val);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(LARGE_TEXT_KEY, val ? "1" : "0");
+      document.documentElement.classList.toggle("large-text", val);
+    }
+  }, []);
+
   const t = useCallback((path) => getTranslation(lang, path), [lang]);
 
   const refreshPendingOps = useCallback(async (bizId) => {
@@ -62,7 +84,14 @@ export function AppProvider({ children }) {
 
   const loadSession = useCallback(async () => {
     try {
-      const me = await apiRequest("/auth/me");
+      const status = await apiRequest("/auth/session");
+      if (!status?.authenticated || !status?.user) {
+        setUser(null);
+        setBusinesses([]);
+        setActiveBusinessId("");
+        return;
+      }
+      const me = status.user;
       setUser(me);
       if (me?.preferred_language && typeof window !== "undefined" && !window.localStorage.getItem(LANG_KEY)) {
         setLangState(me.preferred_language);
@@ -90,6 +119,12 @@ export function AppProvider({ children }) {
     if (typeof window !== "undefined") {
       const savedLang = window.localStorage.getItem(LANG_KEY);
       if (savedLang === "en" || savedLang === "sw") setLangState(savedLang);
+      const savedDS = window.localStorage.getItem(DATA_SAVER_KEY) === "1";
+      const savedLT = window.localStorage.getItem(LARGE_TEXT_KEY) === "1";
+      setDataSaverState(savedDS);
+      setLargeTextState(savedLT);
+      document.documentElement.classList.toggle("data-saver", savedDS);
+      document.documentElement.classList.toggle("large-text", savedLT);
       setIsOnline(navigator.onLine);
       const handleOnline = () => setIsOnline(true);
       const handleOffline = () => setIsOnline(false);
@@ -207,6 +242,29 @@ export function AppProvider({ children }) {
     setQuickRecordOpen(true);
   }, []);
 
+  const retryOfflineOperation = useCallback(
+    async (op, updatedPayload) => {
+      const patched = {
+        ...op,
+        payload: updatedPayload || op.payload,
+        status: "pending_sync",
+        error_message: "",
+      };
+      await updateOfflineOperation(patched);
+      await refreshPendingOps(activeBusinessId);
+    },
+    [activeBusinessId, refreshPendingOps]
+  );
+
+  const discardOfflineOperation = useCallback(
+    async (clientOperationId) => {
+      await removeOfflineOperation(clientOperationId);
+      await refreshPendingOps(activeBusinessId);
+      showToast(lang === "sw" ? "Muamala wa nje ya mtandao umeondolewa." : "Removed offline item from queue.");
+    },
+    [activeBusinessId, lang, refreshPendingOps, showToast]
+  );
+
   const activeBusiness = businesses.find((b) => b.id === activeBusinessId) || null;
 
   return (
@@ -219,6 +277,10 @@ export function AppProvider({ children }) {
         loadingAuth,
         lang,
         setLang,
+        dataSaver,
+        setDataSaver,
+        largeText,
+        setLargeText,
         t,
         isOnline,
         effectiveOnline,
@@ -226,6 +288,8 @@ export function AppProvider({ children }) {
         setSimulateOffline,
         pendingOps,
         refreshPendingOps,
+        retryOfflineOperation,
+        discardOfflineOperation,
         syncing,
         syncOfflineNow,
         loadSession,

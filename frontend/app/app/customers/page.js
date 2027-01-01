@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertCircle, Banknote, BellRing, FileText, HandCoins, Pencil, Plus, Printer, Users } from "lucide-react";
+import { AlertCircle, Banknote, BellRing, FileText, HandCoins, MessageCircle, Pencil, Plus, Printer, Users } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { useApp } from "@/lib/authContext";
 import { formatMoney, parseMajorToMinor } from "@/lib/money";
@@ -11,9 +11,11 @@ import Modal from "@/components/ui/Modal";
 import EmptyState from "@/components/ui/EmptyState";
 
 export default function CustomersPage() {
-  const { activeBusiness, activeBusinessId, openQuickRecord, refreshTick, triggerRefresh, showToast } = useApp();
+  const { activeBusiness, activeBusinessId, lang, openQuickRecord, refreshTick, triggerRefresh, showToast } = useApp();
   const [customers, setCustomers] = useState([]);
   const [accounts, setAccounts] = useState([]);
+  const [scoreMap, setScoreMap] = useState({});
+  const [waPreview, setWaPreview] = useState(null);
   const [loading, setLoading] = useState(true);
 
   const [addOpen, setAddOpen] = useState(false);
@@ -35,13 +37,19 @@ export default function CustomersPage() {
     async function load() {
       setLoading(true);
       try {
-        const [c, a] = await Promise.all([
+        const [c, a, st] = await Promise.all([
           apiRequest(`/businesses/${activeBusinessId}/customers`),
           apiRequest(`/businesses/${activeBusinessId}/accounts?payment_only=true`),
+          apiRequest(`/businesses/${activeBusinessId}/intelligence/story?language=${lang}`).catch(() => null),
         ]);
         if (!alive) return;
         setCustomers(c);
         setAccounts(a);
+        const sMap = {};
+        for (const item of st?.customer_scores || []) {
+          sMap[item.customer_id] = item;
+        }
+        setScoreMap(sMap);
         if (a[0] && !payForm.account_id) setPayForm((f) => ({ ...f, account_id: a[0].id }));
       } finally {
         if (alive) setLoading(false);
@@ -120,6 +128,17 @@ export default function CustomersPage() {
       showToast(`Reminder logged for ${cust.name}: "${res.message_preview.slice(0, 70)}..."`);
     } catch (err) {
       showToast(err.message, "error");
+    }
+  }
+
+  async function handleWhatsAppReminder(cust) {
+    try {
+      const res = await apiRequest(
+        `/businesses/${activeBusinessId}/customers/${cust.id}/whatsapp-reminder?language=${lang}`
+      );
+      setWaPreview(res);
+    } catch (err) {
+      showToast(err.message || "Could not prepare WhatsApp reminder", "error");
     }
   }
 
@@ -231,7 +250,23 @@ export default function CustomersPage() {
                 {customers.map((c) => (
                   <tr key={c.id} className="hover:bg-stone-50/70">
                     <td className="px-5 py-3.5">
-                      <div className="font-bold text-ink">{c.name}</div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-ink">{c.name}</span>
+                        {scoreMap[c.id] && (
+                          <span
+                            title={scoreMap[c.id].summary}
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              scoreMap[c.id].tier === "reliable"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : scoreMap[c.id].tier === "watch"
+                                ? "bg-amber-100 text-amber-800"
+                                : "bg-red-100 text-red-800"
+                            }`}
+                          >
+                            Score {scoreMap[c.id].score}/100
+                          </span>
+                        )}
+                      </div>
                       <div className="text-xs text-stone-500">{c.phone || "No phone"} {c.notes ? `· ${c.notes}` : ""}</div>
                     </td>
                     <td className="px-5 py-3.5 text-right font-extrabold text-ink tabular-nums">
@@ -278,14 +313,24 @@ export default function CustomersPage() {
                           <FileText className="h-3.5 w-3.5" /> Statement
                         </button>
                         {c.outstanding_balance_minor > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => handleSendReminder(c)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-stone-200 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-50"
-                            title="Send friendly payment reminder"
-                          >
-                            <BellRing className="h-3.5 w-3.5" /> Remind
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleWhatsAppReminder(c)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                              title="Send 1-tap WhatsApp payment reminder"
+                            >
+                              <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSendReminder(c)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-stone-200 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-50"
+                              title="Log & queue SMS payment reminder"
+                            >
+                              <BellRing className="h-3.5 w-3.5" /> SMS
+                            </button>
+                          </>
                         )}
                       </div>
                     </td>
@@ -298,6 +343,35 @@ export default function CustomersPage() {
       )}
 
       {/* Add Customer Modal */}
+      <Modal
+        open={Boolean(waPreview)}
+        onClose={() => setWaPreview(null)}
+        title={`WhatsApp Reminder · ${waPreview?.customer_name || ""}`}
+        subtitle="Polite payment reminder automatically populated with balance, overdue amount, and your M-Pesa Till."
+      >
+        {waPreview && (
+          <div className="space-y-4">
+            <pre className="whitespace-pre-wrap rounded-xl border border-stone-200 bg-paper p-3.5 font-sans text-xs leading-relaxed text-ink">
+              {waPreview.message}
+            </pre>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" onClick={() => setWaPreview(null)} className="btn-secondary text-xs">
+                Close
+              </button>
+              <a
+                href={waPreview.whatsapp_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-primary text-xs"
+              >
+                <MessageCircle className="h-4 w-4" />
+                Open in WhatsApp
+              </a>
+            </div>
+          </div>
+        )}
+      </Modal>
+
       <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add Customer">
         <form onSubmit={handleAddCustomer} className="space-y-4">
           <div>
