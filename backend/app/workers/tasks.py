@@ -2,6 +2,7 @@ from app.core.database import SessionLocal, set_tenant_context
 from app.core.logging import logger
 from app.models.entities import Business
 from app.services.intelligence_service import refresh_and_list_recommendations
+from app.services.ml_forecasting_service import trigger_cash_gap_warning_if_needed
 from app.services.outbox_service import process_pending_outbox
 from app.workers.celery_app import celery_app
 from app.workers.system_db import get_worker_system_session
@@ -32,6 +33,7 @@ def refresh_all_business_insights() -> dict:
             biz = db.get(Business, bid)
             if biz:
                 refresh_and_list_recommendations(db, biz)
+                trigger_cash_gap_warning_if_needed(db, biz)
                 refreshed += 1
         finally:
             db.close()

@@ -568,6 +568,9 @@ def record_business_transaction(
     if commit:
         db.commit()
         db.refresh(tx)
+        from app.services.ml_forecasting_service import invalidate_story_cache
+
+        invalidate_story_cache(business.id)
     return tx
 
 
@@ -716,6 +719,9 @@ def reverse_business_transaction(
         resulting_state={"status": "reversed", "reversal_reason": reason},
     )
     db.commit()
+    from app.services.ml_forecasting_service import invalidate_story_cache
+
+    invalidate_story_cache(business.id)
     return {
         "transaction_id": tx.id,
         "status": "reversed",

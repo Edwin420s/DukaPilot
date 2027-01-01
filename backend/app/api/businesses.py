@@ -18,6 +18,7 @@ from app.schemas.contracts import (
 from app.services.audit_service import record_audit
 from app.services.business_service import create_business_with_defaults, invite_team_member
 from app.services.ledger_service import post_opening_balances
+from app.services.ml_forecasting_service import invalidate_story_cache
 
 router = APIRouter()
 
@@ -39,6 +40,10 @@ def _serialize_business(b: Business, role: str) -> dict:
         "awc_payable_window_days": b.awc_payable_window_days,
         "awc_protected_reserve_minor": b.awc_protected_reserve_minor,
         "awc_protected_reserve_pct": b.awc_protected_reserve_pct,
+        "weekly_sales_goal_minor": b.weekly_sales_goal_minor,
+        "weekly_profit_goal_minor": b.weekly_profit_goal_minor,
+        "kra_pin": b.kra_pin,
+        "benchmark_opt_in": b.benchmark_opt_in,
         "onboarding_completed": b.onboarding_completed,
         "opening_balances_configured": b.opening_balances_configured,
         "is_demo": b.is_demo,
@@ -107,6 +112,7 @@ def update_business(
     )
     db.commit()
     db.refresh(biz)
+    invalidate_story_cache(biz.id)
     return _serialize_business(biz, membership.role)
 
 

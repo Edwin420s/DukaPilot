@@ -22,7 +22,7 @@ from app.services.intelligence_service import (
 )
 from app.services.ml_forecasting_service import (
     compute_cash_flow_forecast,
-    compute_shop_intelligence_story,
+    get_cached_shop_intelligence_story,
 )
 
 router = APIRouter()
@@ -91,7 +91,7 @@ def intelligence_story(
     require_permission(db, user, business_id, "business.view")
     biz = db.get(Business, business_id)
     lang = "sw" if language.lower() == "sw" else "en"
-    return compute_shop_intelligence_story(db, biz, language=lang, horizon_days=horizon_days)
+    return get_cached_shop_intelligence_story(db, biz, language=lang, horizon_days=horizon_days)
 
 
 @router.post("/businesses/{business_id}/intelligence/simulate")

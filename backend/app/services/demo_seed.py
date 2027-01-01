@@ -85,6 +85,9 @@ def _ensure_demo_data_inner(db: Session) -> dict:
     biz.awc_payable_window_days = 7
     biz.awc_protected_reserve_minor = 500000  # KES 5,000 protected rent reserve
     biz.awc_protected_reserve_pct = 10
+    biz.weekly_sales_goal_minor = 6500000  # KES 65,000 weekly sales target
+    biz.weekly_profit_goal_minor = 1500000  # KES 15,000 weekly profit target
+    biz.kra_pin = "A009182736Z"
     biz.onboarding_completed = True
     db.commit()
 

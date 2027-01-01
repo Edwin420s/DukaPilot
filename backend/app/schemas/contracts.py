@@ -78,6 +78,10 @@ class BusinessPatch(BaseModel):
     awc_payable_window_days: int | None = Field(default=None, ge=1, le=90)
     awc_protected_reserve_minor: int | None = Field(default=None, ge=0)
     awc_protected_reserve_pct: int | None = Field(default=None, ge=0, le=90)
+    weekly_sales_goal_minor: int | None = Field(default=None, ge=0)
+    weekly_profit_goal_minor: int | None = Field(default=None, ge=0)
+    kra_pin: str | None = Field(default=None, max_length=32)
+    benchmark_opt_in: bool | None = None
     onboarding_completed: bool | None = None
 
 
@@ -436,3 +440,42 @@ class BusinessOut(BaseModel):
     country_code: str
     currency: str
     timezone: str
+
+
+# ============================================================================
+# QUICK-SELL POS, M-PESA SMS/STATEMENT PARSER & DAILY CLOSE
+# ============================================================================
+
+class PosBasketItemIn(BaseModel):
+    product_id: str | None = None
+    label: str = Field(default="", max_length=160)
+    quantity: int = Field(default=1, ge=1, le=100000)
+    unit_price_minor: int = Field(gt=0)
+
+
+class PosCheckoutIn(BaseModel):
+    items: list[PosBasketItemIn] = Field(min_length=1, max_length=50)
+    payment_method: Literal["cash", "mpesa", "bank", "credit"] = "cash"
+    account_id: str | None = None
+    customer_id: str | None = None
+    due_date: date | None = None
+    mpesa_reference: str | None = Field(default=None, max_length=64)
+    discount_minor: int = Field(default=0, ge=0)
+    notes: str = Field(default="", max_length=300)
+    client_operation_id: str | None = Field(default=None, max_length=80)
+
+
+class MpesaSmsParseIn(BaseModel):
+    sms_text: str = Field(min_length=10, max_length=1500)
+
+
+class MpesaStatementIn(BaseModel):
+    csv_content: str = Field(min_length=10)
+    account_id: str | None = None
+
+
+class DailyCloseSummarySendIn(BaseModel):
+    channel: Literal["whatsapp_only", "sms", "email"] = "whatsapp_only"
+    recipient_phone: str = Field(default="", max_length=40)
+    recipient_email: str = Field(default="", max_length=255)
+    language: Literal["en", "sw"] = "en"

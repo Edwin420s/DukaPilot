@@ -104,6 +104,12 @@ class Business(Base):
     awc_protected_reserve_minor: Mapped[int] = mapped_column(BigInteger, default=0)
     awc_protected_reserve_pct: Mapped[int] = mapped_column(Integer, default=10)
 
+    # Weekly shop targets, Kenya tax profile, and explicit opt-in anonymous peer benchmarking
+    weekly_sales_goal_minor: Mapped[int] = mapped_column(BigInteger, default=0)
+    weekly_profit_goal_minor: Mapped[int] = mapped_column(BigInteger, default=0)
+    kra_pin: Mapped[str] = mapped_column(String(32), default="")
+    benchmark_opt_in: Mapped[bool] = mapped_column(Boolean, default=False)
+
     onboarding_completed: Mapped[bool] = mapped_column(Boolean, default=False)
     opening_balances_configured: Mapped[bool] = mapped_column(Boolean, default=False)
     is_demo: Mapped[bool] = mapped_column(Boolean, default=False)
