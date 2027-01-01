@@ -202,6 +202,15 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
     return logout_user(db, request, response)
 
 
+@router.get("/auth/session")
+def session_status(request: Request, db: Session = Depends(get_db)):
+    try:
+        user = current_user(request, db)
+    except HTTPException:
+        return {"authenticated": False, "user": None}
+    return {"authenticated": True, "user": serialize_user(user)}
+
+
 @router.get("/auth/me")
 def me(user: User = Depends(current_user)):
     return serialize_user(user)
